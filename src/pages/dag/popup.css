@@ -1,0 +1,93 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  color: light-dark(#262722, #eae9e1);
+  background: light-dark(#faf9f5, #20211e);
+  accent-color: light-dark(#496345, #aecaa4);
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  width: 304px;
+  margin: 0;
+  padding: 18px 23px 20px;
+}
+header,
+.setting {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+header {
+  padding-bottom: 14px;
+  border-bottom: 1px solid light-dark(#d8d7cd, #474840);
+}
+h1 {
+  font:
+    600 28px/1.1 Georgia,
+    serif;
+  letter-spacing: -1.5px;
+  margin: 0;
+}
+header span,
+output {
+  color: light-dark(#586153, #bdc6b5);
+  font-size: 12px;
+}
+.setting {
+  font-size: 13px;
+  font-weight: 550;
+  margin: 16px 0 5px;
+}
+output {
+  font-variant-numeric: tabular-nums;
+  font-weight: 450;
+}
+input[type='range'] {
+  width: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.account {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 18px;
+  font-size: 12px;
+}
+.account input {
+  margin: 0;
+}
+
+#options,
+.commands {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid light-dark(#d8d7cd, #474840);
+}
+.account {
+  margin-top: 7px;
+}
+.commands {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+.commands button {
+  font: inherit;
+  font-size: 12px;
+  padding: 6px;
+  border-radius: 6px;
+  border: 1px solid light-dark(#d8d7cd, #474840);
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.commands button:hover {
+  background: light-dark(#e6e9e1, #33392f);
+}
+#status:not(:empty) {
+  display: block;
+  margin-top: 9px;
+}

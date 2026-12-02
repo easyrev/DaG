@@ -1,0 +1,179 @@
+import type { FolderData, ConversationReference, Folder } from './folder-types';
+import { conversationKeys, isSameConversation } from './identity';
+import { cutFolderCycles, findCycleRoots } from './tree';
+
+export type FolderChange =
+  | { type: 'create'; id: string; name: string; parent: string | null }
+  | { type: 'rename'; id: string; name: string }
+  | { type: 'expand'; id: string; value: boolean }
+  | { type: 'delete'; id: string }
+  | { type: 'place'; folder: string | null; ref: ConversationReference }
+  | { type: 'merge'; payload: unknown };
+
+const format = 'gemini-voyager.folders.v1';
+export const emptyFolders = (): FolderData => ({ folders: [], folderContents: {} });
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+function ownId(value: unknown): value is string {
+  return typeof value === 'string' && !!value && !(value in Object.prototype);
+}
+export function decodeFolders(input: unknown): FolderData {
+  const data = typeof input === 'string' ? JSON.parse(input) : input;
+  if (!record(data) || !Array.isArray(data.folders) || !record(data.folderContents))
+    throw new Error('文件夹数据格式错误');
+  const ids = new Set<string>();
+  for (const f of data.folders) {
+    if (!record(f) || !ownId(f.id) || typeof f.name !== 'string' || ids.has(f.id))
+      throw new Error('文件夹名称或标识无效');
+    ids.add(f.id);
+  }
+  const buckets: Record<string, ConversationReference[]> = {};
+  for (const [id, value] of Object.entries(data.folderContents)) {
+    if (!ownId(id)) throw new Error('无效的文件夹标识');
+    if (!value && ids.has(id)) {
+      buckets[id] = [];
+      continue;
+    }
+    if (
+      !Array.isArray(value) ||
+      !value.every((c) => record(c) && typeof c.conversationId === 'string' && !!c.conversationId)
+    )
+      throw new Error('对话数据格式错误');
+    buckets[id] = value;
+  }
+  return { ...data, folders: data.folders, folderContents: buckets };
+}
+export function exchange(data: FolderData) {
+  return { format, version: '2.3.7', exportedAt: new Date().toISOString(), data };
+}
+export function importFolders(input: unknown): FolderData {
+  if (!record(input) || input.format !== format || (input.platform && input.platform !== 'gemini'))
+    throw new Error('请选择 Gemini 文件夹备份');
+  if (input.version !== undefined) {
+    const match =
+      typeof input.version === 'string' && /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(input.version);
+    if (!match || (+match[1] === 0 && +match[2] < 7)) throw new Error('不支持这个文件夹格式版本');
+  }
+  const data = decodeFolders(input.data);
+  return { ...data, folders: cutFolderCycles(data.folders) };
+}
+export function applyFolderChange(
+  previous: FolderData,
+  change: FolderChange,
+  now = Date.now(),
+): FolderData {
+  const data = structuredClone(previous);
+  const find = (id: string) => {
+    const f = data.folders.find((f) => f.id === id);
+    if (!f) throw new Error('文件夹已移动或删除，请重新选择');
+    return f;
+  };
+  const name = (value: string) => {
+    if (!value.trim()) throw new Error('请输入文件夹名称');
+    return value.trim();
+  };
+  switch (change.type) {
+    case 'create':
+      if (change.parent) find(change.parent);
+      if (!ownId(change.id)) throw new Error('无效的文件夹标识');
+      if (!data.folders.some((f) => f.id === change.id)) {
+        data.folders.push({
+          id: change.id,
+          name: name(change.name),
+          parentId: change.parent,
+          isExpanded: true,
+          createdAt: now,
+          updatedAt: now,
+        });
+        data.folderContents[change.id] = [];
+      }
+      break;
+    case 'rename': {
+      const f = find(change.id);
+      f.name = name(change.name);
+      f.updatedAt = now;
+      break;
+    }
+    case 'expand':
+      find(change.id).isExpanded = change.value;
+      break;
+    case 'delete': {
+      const f = find(change.id);
+      data.folders = data.folders.filter((item) => item !== f);
+      for (const child of data.folders)
+        if (child.parentId === f.id) child.parentId = f.parentId === f.id ? null : f.parentId;
+      delete data.folderContents[f.id];
+      break;
+    }
+    case 'place': {
+      if (change.folder) find(change.folder);
+      const keys = conversationKeys(change.ref);
+      const matches = (ref: ConversationReference) =>
+        keys.some((key) => isSameConversation(key, ref));
+      let prior: ConversationReference | undefined;
+      for (const [id, refs] of Object.entries(data.folderContents)) {
+        prior ??= refs.find(matches);
+        data.folderContents[id] = refs.filter((c) => !matches(c));
+      }
+      if (change.folder)
+        (data.folderContents[change.folder] ??= []).unshift({
+          ...change.ref,
+          ...prior,
+          url: change.ref.url || prior?.url || '',
+          title: prior?.customTitle ? prior.title : change.ref.title || prior?.title || '对话',
+        });
+      break;
+    }
+    case 'merge': {
+      const incoming = importFolders(change.payload),
+        ids = new Set(data.folders.map((f) => f.id));
+      for (const f of incoming.folders) if (!ids.has(f.id)) data.folders.push(f);
+      const seen = new Set(Object.values(data.folderContents).flat().flatMap(conversationKeys));
+      for (const [id, refs] of Object.entries(incoming.folderContents)) {
+        const bucket = (data.folderContents[id] ??= []);
+        for (const ref of refs) {
+          const keys = conversationKeys(ref);
+          if (keys.some((key) => seen.has(key))) continue;
+          bucket.push(ref);
+          keys.forEach((key) => seen.add(key));
+        }
+      }
+      data.folders = cutFolderCycles(data.folders);
+      break;
+    }
+  }
+  return data;
+}
+export function folderTree(data: FolderData): { folder: Folder; depth: number }[] {
+  const ids = new Set(data.folders.map((f) => f.id)),
+    cycles = findCycleRoots(data.folders);
+  const children = new Map<string | null, Folder[]>();
+  for (const f of data.folders) {
+    const p = f.parentId && ids.has(f.parentId) && !cycles.has(f.id) ? f.parentId : null;
+    if (!children.has(p)) children.set(p, []);
+    children.get(p)!.push(f);
+  }
+  const sorted = (parent: string | null) =>
+    (children.get(parent) ?? []).sort(
+      (a, b) =>
+        Number(!!b.pinned) - Number(!!a.pinned) ||
+        (a.sortIndex ?? Infinity) - (b.sortIndex ?? Infinity) ||
+        a.name.localeCompare(b.name),
+    );
+  const pending = sorted(null)
+      .reverse()
+      .map((folder) => ({ folder, depth: 0 })),
+    out = [];
+  while (pending.length) {
+    const row = pending.pop()!;
+    out.push(row);
+    if (row.folder.isExpanded !== false)
+      pending.push(
+        ...sorted(row.folder.id)
+          .reverse()
+          .map((folder) => ({ folder, depth: row.depth + 1 })),
+      );
+  }
+  return out;
+}

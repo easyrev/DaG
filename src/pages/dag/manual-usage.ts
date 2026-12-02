@@ -1,0 +1,68 @@
+// One user click opens Gemini's official usage page in an inactive tab. Its existing
+// content reader writes the same account-scoped snapshot as a normal visit.
+const pending = new Map<string, Promise<void>>();
+
+export function refreshUsage(account: unknown, page: URL, windowId: number) {
+  if (
+    typeof account !== 'string' ||
+    !/^dag:acct:[a-z0-9]+$/.test(account) ||
+    page.origin !== 'https://gemini.google.com'
+  )
+    throw new Error('无法确定当前 Gemini 帐号');
+  const route = /^(\/u\/\d+)?\/(?:app|gem)(?:\/|$)/.exec(page.pathname);
+  if (!route) throw new Error('请从 Gemini 对话刷新用量');
+  const url = page.origin + (route[1] ?? '') + '/usage',
+    key = account + ':usage';
+  const current = pending.get(key);
+  if (current) return current;
+  const work = readOfficialPage(url, key, windowId).finally(() => pending.delete(key));
+  pending.set(key, work);
+  return work;
+}
+
+async function readOfficialPage(url: string, key: string, windowId: number) {
+  const tab = await chrome.tabs.create({ url: 'about:blank', active: false, windowId });
+  const id = tab.id;
+  if (id === undefined) throw new Error('无法打开官方限额页');
+  let claimed = false,
+    partial: ReturnType<typeof setTimeout> | undefined;
+  const activated = (active: chrome.tabs.OnActivatedInfo) => {
+    if (active.tabId === id) claimed = true;
+  };
+  let finish!: () => void, fail!: (error: Error) => void;
+  const result = new Promise<void>((resolve, reject) => {
+    finish = resolve;
+    fail = reject;
+  });
+  const start = Date.now();
+  const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+    const fresh = changes[key]?.newValue;
+    if (area !== 'local' || !fresh || typeof fresh.at !== 'number' || fresh.at < start) return;
+    if (fresh.daily && fresh.weekly) finish();
+    // Some plans expose only one limit. Give a second metric that is still rendering time to arrive.
+    else if (!partial && (fresh.daily || fresh.weekly)) partial = setTimeout(finish, 1200);
+  };
+  const removed = (tabId: number) => {
+    if (tabId === id) fail(new Error('官方限额页已关闭'));
+  };
+  chrome.storage.onChanged.addListener(changed);
+  chrome.tabs.onRemoved.addListener(removed);
+  chrome.tabs.onActivated.addListener(activated);
+  const timeout = setTimeout(
+    () => fail(new Error('官方页面尚未显示这个帐号的额度，可点「查看官方用量」')),
+    20000,
+  );
+  try {
+    // Register listeners before navigation so even a cached page can complete the read.
+    await Promise.all([chrome.tabs.update(id, { url }), result]);
+  } finally {
+    clearTimeout(timeout);
+    clearTimeout(partial);
+    chrome.storage.onChanged.removeListener(changed);
+    chrome.tabs.onRemoved.removeListener(removed);
+    const live = await chrome.tabs.get(id).catch(() => undefined);
+    chrome.tabs.onActivated.removeListener(activated);
+    // Redirects (including sign-in) are still ours until the user selects the tab.
+    if (live && !live.active && !claimed) await chrome.tabs.remove(id).catch(() => {});
+  }
+}

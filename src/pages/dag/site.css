@@ -1,0 +1,62 @@
+:root {
+  --dag-body: 16px;
+  --dag-heading: 1.25;
+}
+
+/* Gemini has shipped both Angular Markdown nodes and React turn sections. */
+:is(
+  message-content,
+  .markdown-main-panel,
+  model-response .markdown,
+  section[data-test-id='model-response']
+) {
+  font-size: var(--dag-body) !important;
+
+  :is(p, li, blockquote, td, th) {
+    font-size: var(--dag-body) !important;
+    line-height: var(--dag-line, 1.6) !important;
+  }
+
+  :is(h1, h2, h3, h4, h5, h6) {
+    --dag-level: 0;
+    font-size: calc(var(--dag-body) * (1 + (var(--dag-heading) - 1) * var(--dag-level))) !important;
+    font-weight: 650 !important;
+    line-height: 1.35 !important;
+    margin-block: 1.05em 0.35em !important;
+  }
+  h1 {
+    --dag-level: 1;
+  }
+  h2 {
+    --dag-level: 0.65;
+  }
+  h3 {
+    --dag-level: 0.35;
+  }
+  :is(h1, h2, h3, h4, h5, h6) :is(span, strong, b) {
+    font-size: inherit !important;
+  }
+}
+
+.query-text-line,
+[data-testid='user-prompt-content'] > p {
+  font-size: var(--dag-body) !important;
+}
+
+::highlight(dag-jump) {
+  background-color: #e4bd5680;
+  color: inherit;
+}
+
+[data-dag-source-hidden] {
+  display: none !important;
+}
+
+:is(
+  user-query,
+  section[data-test-id='user-query'],
+  [data-message-author-role='user'],
+  article[data-author='user']
+) {
+  scroll-margin-block-start: 72px;
+}

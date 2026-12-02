@@ -1,0 +1,231 @@
+/* Remove width constraints from outer containers that contain conversations */
+.content-wrapper:has(chat-window),
+.main-content:has(chat-window),
+.content-container:has(chat-window),
+.content-container:has(.conversation-container) {
+  max-width: none !important;
+}
+
+/* Remove width constraints from main and conversation containers, but not buttons */
+[role='main']:has(chat-window),
+[role='main']:has(.conversation-container) {
+  max-width: none !important;
+}
+
+/* Target chat window and related containers; A small gap to account for scrollbars */
+chat-window,
+.chat-container,
+chat-window-content,
+.chat-history-scroll-container,
+.chat-history,
+.conversation-container {
+  max-width: none !important;
+  padding-right: 10px !important;
+  box-sizing: border-box !important;
+}
+
+/* Gemini's Angular host selector outranks ours: both width variables need !important.
+       Grid-scoped child rules hardcode narrow widths too, so variables alone cannot widen turns. */
+chat-window,
+chat-window-content,
+.enable-luminous-content-width-update,
+.chat-container,
+.chat-history-scroll-container,
+infinite-scroller.chat-history {
+  --bard-chat-window-content-width-default: var(--dag-width, 800px) !important;
+  --bard-chat-window-max-width-default: var(--dag-width, 800px) !important;
+}
+
+.conversation-container {
+  max-width: var(--dag-width, 800px) !important;
+  width: min(100%, var(--dag-width, 800px)) !important;
+}
+
+.enable-extended-and-xl-grid .conversation-container user-query,
+.enable-extended-and-xl-grid .conversation-container model-response,
+.enable-extended-and-xl-grid .conversation-container model-response-disclaimers,
+.enable-extended-and-xl-grid .conversation-container .response-container-header,
+.enable-extended-and-xl-grid .conversation-container .response-container-footer,
+.enable-extended-and-xl-grid .conversation-container .response-footer,
+.enable-extended-and-xl-grid .conversation-container message-actions,
+.enable-extended-and-xl-grid .conversation-container thinking-overlay,
+.enable-extended-and-xl-grid .conversation-container .thoughts-container,
+.enable-extended-and-xl-grid .conversation-container .image-gen-shimmer-placeholder,
+.enable-extended-and-xl-grid .conversation-container election-info-disclaimer,
+.enable-extended-and-xl-grid .conversation-container finance-info-disclaimer,
+.enable-extended-and-xl-grid .conversation-container personal-intelligence-banner,
+.enable-extended-and-xl-grid .conversation-container remy-goal-status-footer,
+.enable-extended-and-xl-grid .conversation-container remy-processing-state,
+.enable-extended-and-xl-grid .conversation-container schedule-annotation,
+.enable-extended-and-xl-grid .conversation-container schedule-annotation-v2,
+.enable-extended-and-xl-grid
+  .conversation-container
+  .remy-scheduled-task-confirmation-card-container,
+.enable-extended-and-xl-grid .conversation-container .md-content > :not(#_),
+.enable-extended-and-xl-grid .conversation-container .md-content > * {
+  max-width: var(--dag-width, 800px) !important;
+  width: min(100%, var(--dag-width, 800px)) !important;
+}
+
+.enable-extended-and-xl-grid .conversation-container message-actions {
+  margin-inline: auto !important;
+}
+
+main > div:has(user-query),
+main > div:has(model-response),
+main > div:has(.conversation-container) {
+  max-width: none !important;
+  width: 100% !important;
+}
+
+/* Gemini's React interface (#1113): the turn sections sit in an article inside
+       the chat scrollport, a few wrappers deep. Lift the caps of the article and of
+       the wrappers that hold a turn, so the turn rules below decide the width. */
+[data-chat-scrollport] > [role='presentation'] {
+  max-width: none !important;
+}
+
+[data-chat-scrollport]
+  article:has(section[data-test-id='user-query'], section[data-test-id='model-response']),
+[data-chat-scrollport]
+  article
+  div:has(section[data-test-id='user-query'], section[data-test-id='model-response']) {
+  max-width: none !important;
+  width: 100% !important;
+}
+
+section[data-test-id='user-query'] > *,
+section[data-test-id='user-query'] > * > *,
+section[data-test-id='model-response'] > *,
+section[data-test-id='model-response'] > * > * {
+  max-width: var(--dag-width, 800px) !important;
+}
+
+/* User query containers */
+.user-query-bubble-container,
+.user-query-container,
+user-query-content,
+user-query,
+div[aria-label='User message'],
+article[data-author='user'],
+[data-message-author-role='user'],
+section[data-test-id='user-query'] {
+  max-width: var(--dag-width, 800px) !important;
+  width: min(100%, var(--dag-width, 800px)) !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+
+/* Model response containers */
+model-response,
+.model-response,
+response-container,
+.response-container,
+.presented-response-container,
+[aria-label='Gemini response'],
+[data-message-author-role='assistant'],
+[data-message-author-role='model'],
+article[data-author='assistant'],
+section[data-test-id='model-response'] {
+  max-width: var(--dag-width, 800px) !important;
+  width: min(100%, var(--dag-width, 800px)) !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+
+/* Gemini table containers */
+table-block,
+.table-block,
+table-block .table-block,
+table-block .table-content,
+.table-block.new-table-style,
+.table-block.has-scrollbar,
+.table-block .table-content,
+.table-block-component,
+.horizontal-scroll-wrapper {
+  max-width: var(--dag-width, 800px) !important;
+  width: min(100%, var(--dag-width, 800px)) !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  box-sizing: border-box !important;
+}
+
+table-block .table-block,
+.table-block.has-scrollbar,
+.table-block.new-table-style {
+  overflow-x: hidden !important;
+}
+
+table-block .table-content,
+.table-block .table-content {
+  width: 100% !important;
+  overflow-x: auto !important;
+}
+
+/* Exclude the header logo pill wrapper: it also contains a sparkle img, and
+       widening it stretches chat-app-side-nav-menu-button into a transparent
+       hit box that blocks the header buttons (#875) */
+model-response:has(> .deferred-response-indicator),
+.response-container:has(img[src*='sparkle']),
+main > div:has(img[src*='sparkle']):not(:has(chat-app-side-nav-menu-button)) {
+  max-width: var(--dag-width, 800px) !important;
+  width: min(100%, var(--dag-width, 800px)) !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+
+/* Additional deep targeting for nested elements */
+user-query,
+    user-query > *,
+    user-query > * > *,
+    model-response,
+    model-response > *,
+    model-response > * > *,
+    response-container,
+    response-container > *,
+    response-container > * > *,
+    /* Keep the markdown children bound to a turn. The custom elements above are
+       Gemini's own and exist only inside the thread, but .md-content is a plain
+       class Gemini also renders outside it (canvas and side panels), and an
+       unscoped rule would hand those the slider's width - clamping them
+       whenever the slider sits narrower than they are. */
+    .conversation-container .md-content > :not(#_),
+    .conversation-container .md-content > * {
+  max-width: var(--dag-width, 800px) !important;
+}
+
+/* Target specific internal containers that might have fixed widths */
+.presented-response-container,
+[data-message-author-role] {
+  max-width: var(--dag-width, 800px) !important;
+}
+
+/* Extend input-container gradient to match chat width */
+input-container {
+  max-width: none !important;
+  width: 100% !important;
+}
+
+input-container .input-area-container,
+input-container input-area-v2 {
+  max-width: var(--dag-width, 800px) !important;
+  width: min(100%, var(--dag-width, 800px)) !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+
+/* Match the file-drop overlay to the reading width. */
+input-container
+  file-drop-indicator
+  .overlay-container[data-filedrop-id='chat-window-input-container'] {
+  max-width: var(--dag-width, 800px) !important;
+  width: min(100%, var(--dag-width, 800px)) !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+
+/* Specific fix for user bubble background to fit content but respect max-width */
+.user-query-bubble-with-background {
+  max-width: var(--dag-width, 800px) !important;
+  width: fit-content !important;
+}

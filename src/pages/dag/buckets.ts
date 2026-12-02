@@ -1,0 +1,75 @@
+import { applyFolderChange, decodeFolders, emptyFolders, type FolderChange } from './folders';
+import type { FolderData } from './folder-types';
+export function bucketKeys(key: string) {
+  if (!/^dagFolderData(?::acct:[a-z0-9]+)?$/.test(key)) throw new Error('无效的文件夹存储位置');
+  const namespace = 'dag-folders' + key.slice('dagFolderData'.length);
+  return [
+    key,
+    ...['primary', 'emergency', 'beforeUnload'].map((slot) => 'gvBackup_' + namespace + '_' + slot),
+  ];
+}
+export function recoverBucket(
+  key: string,
+  stored: Record<string, unknown>,
+  mirror: Record<string, unknown>,
+) {
+  const keys = bucketKeys(key);
+  let found = false;
+  for (const bag of [stored, mirror]) {
+    if (bag[key] == null) continue;
+    found = true;
+    try {
+      return decodeFolders(bag[key]);
+    } catch {
+      /* Try the same account's recovery slots. */
+    }
+  }
+  const candidates: { time: number; data: FolderData }[] = [];
+  for (const slot of keys.slice(1))
+    for (const bag of [stored, mirror]) {
+      if (bag[slot] == null) continue;
+      found = true;
+      try {
+        const envelope = typeof bag[slot] === 'string' ? JSON.parse(bag[slot]) : bag[slot];
+        candidates.push({
+          time: Number(envelope.metadata?.timestamp) || 0,
+          data: decodeFolders(envelope.data),
+        });
+      } catch {
+        /* A different slot can still be valid. */
+      }
+    }
+  if (candidates.length) return candidates.sort((a, b) => b.time - a.time)[0].data;
+  if (found) throw new Error('文件夹数据无法读取，已保留原始数据');
+  return emptyFolders();
+}
+export type BucketRead = FolderData | { needsMirror: true };
+export async function transactBucket(
+  key: string,
+  mirror: Record<string, unknown> | undefined,
+  change?: FolderChange,
+): Promise<BucketRead> {
+  const keys = bucketKeys(key),
+    local = chrome.storage.local,
+    stored = await local.get(key);
+  let current: FolderData,
+    recovered = false;
+  try {
+    current = decodeFolders(stored[key]);
+  } catch {
+    // Most reads need only the primary, even when a user has large backups.
+    if (!mirror) return { needsMirror: true };
+    const backups = await local.get(keys.slice(1));
+    current = recoverBucket(key, { ...backups, ...stored }, mirror);
+    recovered = keys.some((k) => stored[k] != null || backups[k] != null || mirror[k] != null);
+  }
+  const next = change ? applyFolderChange(current, change) : current;
+  if (change || recovered) {
+    const updates: Record<string, unknown> = { [key]: next };
+    if (recovered && stored[key] != null) updates[key + ':original:' + Date.now()] = stored[key];
+    if (change)
+      updates[keys[1]] = JSON.stringify({ data: current, metadata: { timestamp: Date.now() } });
+    await local.set(updates);
+  }
+  return next;
+}

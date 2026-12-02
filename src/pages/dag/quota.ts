@@ -1,0 +1,187 @@
+import { button, node, surface } from './ui';
+import { request } from './runtime';
+import type { Scope } from './account';
+import { chatPage } from './gemini';
+interface Metric {
+  percent: string;
+  detail: string;
+}
+interface Usage {
+  daily: Metric | null;
+  weekly: Metric | null;
+  at: number;
+}
+export function usageRoot(doc: Document = document) {
+  const block = doc.querySelector('[data-testid="current-usage"],[data-testid="weekly-usage"]');
+  return (
+    block?.closest('section') ?? doc.querySelector('usage-metrics-window,.usage-metrics-container')
+  );
+}
+export function readUsage(root: Element) {
+  function read(selector: string): Metric | null {
+    const block = root.querySelector(selector);
+    if (!block) return null;
+    const metric = [...block.querySelectorAll('strong,span,p')].find(
+      (e) => !e.children.length && /[%％]/.test(e.textContent ?? ''),
+    );
+    const text = (metric?.textContent ?? block.textContent ?? '').trim();
+    const number = text.match(/\d+(?:[.,]\d+)?\s*[%％]/)?.[0];
+    if (!number) return null;
+    const percent = /(?:used|已用|已使用)/i.test(text)
+      ? '已用 ' + number
+      : /(?:remaining|left|剩余|剩餘)/i.test(text)
+        ? '剩余 ' + number
+        : number;
+    const detail =
+      block.querySelector('[class*="reset-time"]')?.textContent ??
+      [...block.querySelectorAll('span')].find(
+        (el) => !el.children.length && /resets?|重置|重設/i.test(el.textContent ?? ''),
+      )?.textContent ??
+      '';
+    return { percent, detail: detail.trim() };
+  }
+  const daily = read('[data-testid="current-usage"],.gxu-currently'),
+    weekly = read('[data-testid="weekly-usage"],.gxu-weekly');
+  return daily || weekly ? { daily, weekly } : null;
+}
+export function usagePanel(getScope: () => Scope, signal: AbortSignal) {
+  const s = surface('quota');
+  let key = '',
+    snapshot: Usage | undefined,
+    open = false,
+    signature = '',
+    lastRoot: Element | null = null,
+    owner = '',
+    enabled = true,
+    load = 0;
+  let refreshing = '',
+    refreshError = '';
+  async function refresh() {
+    const account = getScope().personal;
+    const target = account && account + ':usage';
+    if (!target || key !== target || refreshing === target) return;
+    refreshing = target;
+    refreshError = '';
+    render();
+    try {
+      await request('refresh-usage', { account });
+    } catch (error) {
+      if (key === target) refreshError = error instanceof Error ? error.message : '读取用量失败';
+    } finally {
+      if (refreshing === target) refreshing = '';
+      if (key === target && !signal.aborted) render();
+    }
+  }
+  function visit() {
+    const link = document.createElement('a');
+    link.href = location.origin + getScope().route + '/usage';
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.click();
+  }
+  function render() {
+    const box = node('div', 'quota');
+    if (open) {
+      const pop = node('div', 'quota-pop');
+      pop.append(node('strong', '', 'Gemini 使用限额'));
+      if (snapshot) {
+        for (const [label, metric] of [
+          ['当前', snapshot.daily],
+          ['本周', snapshot.weekly],
+        ] as const)
+          if (metric)
+            pop.append(node('p', '', label + ' · ' + metric.percent + ' ' + metric.detail));
+        pop.append(node('p', 'minor', '读取于 ' + new Date(snapshot.at).toLocaleString()));
+      }
+      const reading = refreshing === key && !!key;
+      const refreshButton = button(reading ? '正在读取用量…' : '刷新用量', refresh);
+      refreshButton.disabled = reading;
+      if (refreshError) pop.append(node('p', 'minor', refreshError));
+      pop.append(refreshButton, button('查看官方用量', visit));
+      box.append(pop);
+    }
+    const b = button(
+      snapshot
+        ? [
+            snapshot.daily && '当前 ' + snapshot.daily.percent,
+            snapshot.weekly && '周 ' + snapshot.weekly.percent,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : '用量',
+      () => {
+        open = !open;
+        render();
+      },
+      { icon: 'chart', cls: 'pill' },
+    );
+    b.setAttribute('aria-expanded', String(open));
+    box.append(b);
+    s.root.replaceChildren(box);
+  }
+  const change = (c: Record<string, chrome.storage.StorageChange>, area: string) => {
+    if (area === 'local' && key && c[key]) {
+      load++;
+      snapshot = c[key].newValue;
+      render();
+    }
+  };
+  chrome.storage.onChanged.addListener(change);
+  signal.addEventListener('abort', () => {
+    if (chrome.runtime?.id) chrome.storage.onChanged.removeListener(change);
+    s.el.remove();
+  });
+  return {
+    sync(show: boolean) {
+      enabled = show;
+      const scope = getScope(),
+        next = scope.personal ? scope.personal + ':usage' : '';
+      if (next !== key) {
+        key = next;
+        refreshError = '';
+        snapshot = undefined;
+        open = false;
+        signature = '';
+        const n = ++load;
+        render();
+        if (key)
+          void chrome.storage.local.get(key).then((v) => {
+            if (load === n && key === next && !signal.aborted) {
+              snapshot = v[key];
+              render();
+            }
+          });
+      }
+      const official = /^\/(?:u\/\d+\/)?usage\/?$/.test(location.pathname);
+      if (official && key) {
+        const root = usageRoot();
+        if (root && root !== lastRoot) {
+          lastRoot = root;
+          owner = key;
+          signature = '';
+        }
+        if (root && owner !== key) owner = '';
+        if (root && owner === key) {
+          const value = readUsage(root);
+          if (value && signature !== JSON.stringify(value)) {
+            signature = JSON.stringify(value);
+            snapshot = { ...value, at: Date.now() };
+            void chrome.storage.local.set({ [key]: snapshot });
+          }
+        }
+      } else if (!official) {
+        lastRoot = null;
+        signature = '';
+      }
+      if (!enabled || !chatPage() || !key) {
+        s.el.remove();
+        return;
+      }
+      if (!s.el.isConnected) {
+        document.body.append(s.el);
+        render();
+      }
+    },
+    visit,
+  };
+}

@@ -1,0 +1,36 @@
+{
+  "name": "dag-gemini",
+  "version": "1.0.1",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "build": "vite build --config vite.config.dag.ts",
+    "build:dag": "bun run build",
+    "dev:dag": "vite build --watch --mode development --config vite.config.dag.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --maxWorkers=1",
+    "test:changed": "bun run test",
+    "test:dag": "bun run test",
+    "lint:check": "oxlint src/pages/dag tests vite.config.dag.ts",
+    "format:check": "oxfmt --check src/pages/dag tests vite.config.dag.ts"
+  },
+  "dependencies": {
+    "dompurify": "^3.4.0",
+    "fflate": "0.8.2",
+    "html2canvas": "1.4.1",
+    "pele": "1.13.0",
+    "turndown": "7.2.2"
+  },
+  "devDependencies": {
+    "@crxjs/vite-plugin": "3.0.0",
+    "@types/chrome": "^0.1.24",
+    "@types/turndown": "^5.0.5",
+    "jsdom": "^27.1.0",
+    "oxfmt": "^0.65.0",
+    "oxlint": "^1.80.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.1",
+    "vitest": "^5.0.3"
+  }
+}

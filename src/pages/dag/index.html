@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>DaG</title>
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <header>
+      <h1>DaG</h1>
+      <span id="version">Gemini</span>
+    </header>
+    <main>
+      <div id="reading"></div>
+      <section id="options"></section>
+      <section class="commands">
+        <button data-action="move">归档当前对话</button
+        ><button data-action="export">导出内容</button
+        ><button data-action="remember">记住当前模型</button
+        ><button data-action="forget">清除常用模型</button>
+      </section>
+      <output id="status" role="status"></output>
+    </main>
+    <script type="module" src="./popup.ts"></script>
+  </body>
+</html>

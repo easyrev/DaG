@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "types": ["chrome", "vite/client"],
+    "noEmit": true
+  },
+  "include": ["src/pages/dag/**/*.ts", "tests/**/*.ts", "vite.config.dag.ts"]
+}
