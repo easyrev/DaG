@@ -102,10 +102,6 @@ body {
 .language-choice input:focus-visible + span {
   outline: 2px solid var(--accent);
 }
-#version {
-  font-size: 11px;
-  color: var(--ink-muted);
-}
 .brand {
   display: flex;
   align-items: center;

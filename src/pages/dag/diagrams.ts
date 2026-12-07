@@ -43,7 +43,7 @@ export function locateDiagrams() {
           responsive: true,
           links: false,
           images: false,
-          fontFamily: 'system-ui, sans-serif',
+          fontFamily: "'Google Sans Flex', 'Google Sans', 'PingFang SC', system-ui, sans-serif",
           idPrefix: 'dag' + crypto.randomUUID().slice(0, 8),
         });
         if (!block.isConnected || owners.get(block) !== entry) return;
@@ -54,19 +54,27 @@ export function locateDiagrams() {
         });
         if (!frag?.querySelector('svg')) throw Error();
         const panel = node('div', 'diagram'),
-          view = node('div');
+          bar = node('div', 'diagram-bar'),
+          view = node('div', 'diagram-stage');
         view.append(frag);
         let raw = false;
-        const toggle = button(uiText('View source', '查看源码'), () => {
-          raw = !raw;
-          block.toggleAttribute('data-dag-source-hidden', !raw);
-          view.hidden = raw;
-          toggle.textContent = raw
-            ? uiText('View diagram', '查看图表')
-            : uiText('View source', '查看源码');
-          toggle.setAttribute('aria-label', toggle.textContent);
-        });
-        panel.append(toggle, view);
+        const toggle = button(
+          uiText('View source', '查看源码'),
+          () => {
+            raw = !raw;
+            block.toggleAttribute('data-dag-source-hidden', !raw);
+            view.hidden = raw;
+            const text = raw
+              ? uiText('View diagram', '查看图表')
+              : uiText('View source', '查看源码');
+            toggle.querySelector('span')!.textContent = text;
+            toggle.title = text;
+            toggle.setAttribute('aria-label', text);
+          },
+          { icon: 'code' },
+        );
+        bar.append(node('span', 'diagram-tag', 'Mermaid'), toggle);
+        panel.append(bar, view);
         s.root.append(panel);
         block.setAttribute('data-dag-source-hidden', '');
       })

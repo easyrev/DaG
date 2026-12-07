@@ -2,17 +2,18 @@ import { languageKey } from './language-setting';
 import { setLanguagePreference, uiLanguage, uiText } from './locale';
 import './width.css';
 import './site.css';
-import { accountEmail, isolationKey, scopes, type Profiles } from './account';
+import { accountEmail, scopes, type Profiles } from './account';
 import { directory } from './directory';
 import { draftRecovery } from './draft-recovery';
 import { watchDrafts } from './drafts';
+import { watchFormulas } from './formula';
 import { chatPage, sharedPage, turns } from './gemini';
 import { manageModel } from './model';
 import { usagePanel } from './quota';
 import { watchReading } from './reading';
 import { createSidebar } from './sidebar';
 import { messageTools } from './times';
-import { button, dark, notice, run, surface } from './ui';
+import { button, dark, notice, surface } from './ui';
 const replaced = 'dag:content-replaced';
 window.dispatchEvent(new Event(replaced));
 for (const el of document.querySelectorAll('[data-dag-ui]'))
@@ -21,8 +22,7 @@ for (const el of document.querySelectorAll('[data-dag-source-hidden]'))
   el.removeAttribute('data-dag-source-hidden');
 const lifetime = new AbortController(),
   signal = lifetime.signal;
-let separate = true,
-  map: Profiles = {},
+let map: Profiles = {},
   prefsReady = false,
   scheduled = 0,
   account: string | null = null;
@@ -36,9 +36,9 @@ const stopReading = watchReading((s, v) => {
   };
   document.documentElement.style.setProperty(props[s][0], props[s][1]);
 });
-const getScope = () => scopes(location.pathname, account, map, separate);
+const getScope = () => scopes(location.pathname, account, map, false);
 // Destructive or delayed writes re-check the live account control before every operation.
-const liveScope = () => scopes(location.pathname, accountEmail(document), map, separate);
+const liveScope = () => scopes(location.pathname, accountEmail(document), map, false);
 const personal = () => liveScope().personal;
 const model = manageModel(personal, signal),
   usage = usagePanel(getScope, signal),
@@ -46,21 +46,10 @@ const model = manageModel(personal, signal),
   recovery = draftRecovery(personal, signal);
 const openExport = () => import('./export-ui').then((m) => m.exportDialog(getScope().route));
 const openBatch = () => import('./delete').then((m) => m.batchDelete(liveScope, signal));
-const sidebar = createSidebar(
-  liveScope,
-  () => [
-    [uiText('Export chat', '导出对话'), openExport],
-    [uiText('Delete multiple chats', '批量删除对话'), openBatch],
-    [uiText('Remember model', '记住当前模型'), model.remember],
-    [uiText('Recover unconfirmed messages', '找回待确认的消息'), recovery.open],
-  ],
-  signal,
-);
-let outlineLifetime = new AbortController();
-const mountOutline = () =>
-  directory(personal, () => run(openExport), AbortSignal.any([signal, outlineLifetime.signal]));
-let outline = mountOutline();
+const sidebar = createSidebar(liveScope, signal, recovery.open);
+const outline = directory(personal, signal);
 const tools = messageTools(personal, signal);
+const formulas = watchFormulas(signal);
 let diagram: typeof import('./diagrams') | undefined,
   loading = false,
   inline: ReturnType<typeof surface> | undefined;
@@ -115,6 +104,7 @@ function sync() {
   const all = chat || share ? turns() : [];
   outline(all);
   tools(all, flags.dagTime, flags.dagNotify);
+  formulas();
   panelActions();
   if (diagram) diagram.locateDiagrams();
   else if (
@@ -190,10 +180,8 @@ function applyLanguage(value: unknown) {
   inline?.el.remove();
   inline = undefined;
   diagram?.stopDiagrams();
-  outlineLifetime.abort();
-  outlineLifetime = new AbortController();
-  outline = mountOutline();
 }
+
 const settingsChanged = new Set<string>();
 const changed = (c: Record<string, chrome.storage.StorageChange>, area: string) => {
   if (area === 'local') {
@@ -211,30 +199,20 @@ const changed = (c: Record<string, chrome.storage.StorageChange>, area: string) 
       map = c.gvAccountProfileMap.newValue ?? {};
     }
   }
-  if (area === 'sync' && (c[isolationKey] || c.gvAccountIsolationEnabled)) {
-    settingsChanged.add('separate');
-    void chrome.storage.sync.get([isolationKey, 'gvAccountIsolationEnabled']).then((v) => {
-      separate = (v[isolationKey] ?? v.gvAccountIsolationEnabled) === true;
-      schedule();
-    });
-  }
   schedule();
 };
 chrome.storage.onChanged.addListener(changed);
-void Promise.all([
-  chrome.storage.local.get([...Object.keys(flags), 'gvAccountProfileMap', languageKey]),
-  chrome.storage.sync.get([isolationKey, 'gvAccountIsolationEnabled']),
-]).then(([v, o]) => {
-  if (signal.aborted) return;
-  if (!settingsChanged.has('separate'))
-    separate = (o[isolationKey] ?? o.gvAccountIsolationEnabled) === true;
-  if (!settingsChanged.has(languageKey)) applyLanguage(v[languageKey]);
-  if (!settingsChanged.has('map')) map = v.gvAccountProfileMap ?? {};
-  for (const k of Object.keys(flags) as (keyof typeof flags)[])
-    if (!settingsChanged.has(k)) flags[k] = v[k] ?? flags[k];
-  prefsReady = true;
-  sync();
-});
+void chrome.storage.local
+  .get([...Object.keys(flags), 'gvAccountProfileMap', languageKey])
+  .then((v) => {
+    if (signal.aborted) return;
+    if (!settingsChanged.has(languageKey)) applyLanguage(v[languageKey]);
+    if (!settingsChanged.has('map')) map = v.gvAccountProfileMap ?? {};
+    for (const k of Object.keys(flags) as (keyof typeof flags)[])
+      if (!settingsChanged.has(k)) flags[k] = v[k] ?? flags[k];
+    prefsReady = true;
+    sync();
+  });
 const actions: Record<string, () => unknown> = {
   ping: () => true,
   export: openExport,

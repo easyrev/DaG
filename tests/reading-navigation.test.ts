@@ -188,11 +188,7 @@ it('tracks the reading position and navigates the question marks by keyboard aft
   elements[0].getBoundingClientRect = () => rect(40, 20);
   let secondTop = 480;
   elements[1].getBoundingClientRect = () => rect(secondTop, 20);
-  const sync = directory(
-    () => 'dag:acct:a',
-    () => {},
-    controller.signal,
-  );
+  const sync = directory(() => 'dag:acct:a', controller.signal);
   sync(turns());
   paint(0);
   await settle();

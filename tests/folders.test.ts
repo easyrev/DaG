@@ -8,7 +8,13 @@ import {
   folderTree,
   importFolders,
 } from '../src/pages/dag/folders';
-import { recoverBucket, bucketKeys, transactBucket } from '../src/pages/dag/buckets';
+import {
+  recoverBucket,
+  bucketKeys,
+  transactBucket,
+  migrateAccountFolders,
+  resetMigrationStateForTest,
+} from '../src/pages/dag/buckets';
 import type { FolderData } from '../src/pages/dag/folder-types';
 const ref = {
   conversationId: 'c_synthetic',
@@ -147,5 +153,16 @@ describe('old folder data', () => {
     );
     expect(scopes('/u/2/app', null, map, true).folder).toBeNull();
     expect(scopes('/app', mail, {}, false).folder).toBe('dagFolderData');
+  });
+  it('migrates legacy per-account folder buckets into dagFolderData when primary is empty', async () => {
+    resetMigrationStateForTest();
+    const stored: Record<string, unknown> = { 'dagFolderData:acct:abc': prior };
+    const local = {
+      get: async (k: string | null) => (k === null ? stored : { [k]: stored[k] }),
+      set: async (v: object) => Object.assign(stored, v),
+    };
+    vi.stubGlobal('chrome', { storage: { local } });
+    await migrateAccountFolders();
+    expect(stored.dagFolderData).toEqual(prior);
   });
 });

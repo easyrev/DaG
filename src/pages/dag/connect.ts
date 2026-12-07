@@ -32,10 +32,22 @@ async function attach(tabId: number) {
         '安装包缺少 Gemini 页面脚本',
       ),
     );
-  if (page?.js?.length)
-    await chrome.scripting.executeScript({ target, world: 'MAIN', files: page.js });
-  if (app.css?.length) await chrome.scripting.insertCSS({ target, files: app.css });
-  await chrome.scripting.executeScript({ target, world: 'ISOLATED', files: app.js });
+  try {
+    if (page?.js?.length)
+      await chrome.scripting.executeScript({ target, world: 'MAIN', files: page.js });
+    if (app.css?.length) await chrome.scripting.insertCSS({ target, files: app.css });
+    await chrome.scripting.executeScript({ target, world: 'ISOLATED', files: app.js });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/Could not load file/i.test(message))
+      throw new Error(
+        uiText(
+          'The local build has changed. Reload DaG at chrome://extensions.',
+          '本地构建已更新，请在 chrome://extensions 重新加载 DaG',
+        ),
+      );
+    throw error;
+  }
   // CRXJS's loader returns before its ES module has registered the message listener.
   for (const wait of [0, 25, 60, 120, 240, 480, 800, 1200]) {
     if (wait) await new Promise((done) => setTimeout(done, wait));

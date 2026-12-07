@@ -21,7 +21,7 @@ DaG 是桌面 Chrome 上的 Gemini 阅读和对话整理工具。左侧的「文
 - 在文件夹的更多菜单中添加已有对话，或选择「在这里开新对话」，发送第一条消息后完成归档。
 - 在工具栏记住 Gemini 当前选中的模型，以后在同一帐号打开新对话时尝试选用。手动选择优先。
 - 草稿按帐号和会话保存在本机。开启「显示消息时间」后，历史提问显示 Gemini 加载记录时提供的轮次创建时间。网页提供的消息时间、本机观察到的发送和回答完成时间也可以显示，悬停可查看来源。
-- 悬停右侧短线可预览问题，点击可跳转。键盘聚焦短线后可用上下键浏览，按 Enter 跳转。打开提问目录可搜索或加星。从工具栏的「导出内容」选择要导出的消息。
+- 悬停右侧短线可预览问题，点击可跳转。键盘聚焦短线后可用上下键浏览，按 Enter 跳转。从工具栏的「导出内容」选择要导出的消息。
 - 在导出面板勾选消息，可导出 Markdown、JSON、PDF 或 PNG 长图。PDF 使用 Chrome 打印面板。只勾选一条 Gemini 回答时，面板会显示「复制为图片」。
 - 打开 Canvas 文档后可复制 Markdown。打开 Deep Research 面板后可选干净版或附来源版。无法由 Pele 渲染的 Mermaid 保留源码。
 - 点击额度悬浮窗中的「刷新用量」，DaG 会在后台标签打开当前帐号的 Gemini 官方限额页，将读数和读取时间显示在原对话中，然后关闭临时标签。也可以点「查看官方用量」直接打开页面。回答结束时沿用最近一次读数。
@@ -30,5 +30,7 @@ DaG 是桌面 Chrome 上的 Gemini 阅读和对话整理工具。左侧的「文
 ## 开发
 
 `bun run dev:dag` 监听源码并重新构建 `dist_dag`，要在 Chrome 中使用新构建，仍需在扩展管理页重新加载 DaG。`bun run test` 使用一个测试进程。`bun run typecheck` 和 `bun run lint:check` 检查 TypeScript 与代码规范。扩展权限和匹配域名见 [manifest.dag.json](manifest.dag.json)。
+
+发布前先在 Chrome 验证本地 `dist_dag`，提交对应源码，再运行 `bun run release:package`。命令直接打包这份目录，并将 ZIP 内容与当前提交的干净构建逐文件比对。为验证过的提交打标签，上传 `.build/releases/` 下的 ZIP，再核对 GitHub 附件的 SHA-256 与命令输出一致。
 
 DaG 按 [GPL-3.0](LICENSE) 分发。改编代码和依赖的来源见[第三方声明](THIRD_PARTY_NOTICES.md)。

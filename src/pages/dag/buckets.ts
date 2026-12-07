@@ -1,6 +1,49 @@
 import { uiText } from './locale';
-import { applyFolderChange, decodeFolders, emptyFolders, type FolderChange } from './folders';
+import {
+  applyFolderChange,
+  decodeFolders,
+  emptyFolders,
+  exchange,
+  type FolderChange,
+} from './folders';
 import type { FolderData } from './folder-types';
+
+let migratedAccountBuckets = false;
+
+export async function migrateAccountFolders() {
+  if (migratedAccountBuckets) return;
+  const local = chrome.storage.local;
+  const existing = (await local.get('dagFolderData')).dagFolderData;
+  try {
+    const decoded = decodeFolders(existing);
+    if (decoded.folders.length > 0) {
+      migratedAccountBuckets = true;
+      return;
+    }
+  } catch {
+    /* Primary bucket is absent or unreadable; check legacy per-account buckets. */
+  }
+  const all = await local.get(null);
+  let merged = emptyFolders();
+  let imported = false;
+  for (const [k, raw] of Object.entries(all)) {
+    if (!/^dagFolderData:acct:[a-z0-9]+$/.test(k)) continue;
+    try {
+      const data = decodeFolders(raw);
+      if (!data.folders.length) continue;
+      merged = applyFolderChange(merged, { type: 'merge', payload: exchange(data) });
+      imported = true;
+    } catch {
+      /* Ignore unreadable legacy account entries. */
+    }
+  }
+  if (imported) await local.set({ dagFolderData: merged });
+  migratedAccountBuckets = true;
+}
+
+export function resetMigrationStateForTest() {
+  migratedAccountBuckets = false;
+}
 export function bucketKeys(key: string) {
   if (!/^dagFolderData(?::acct:[a-z0-9]+)?$/.test(key))
     throw new Error(uiText('Invalid folder storage location', '无效的文件夹存储位置'));

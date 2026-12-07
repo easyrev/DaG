@@ -153,11 +153,7 @@ it.each(['click', 'Enter'])(
     document.body.innerHTML =
       '<bard-sidenav><side-navigation-content><a aria-label="New chat" href="/app"></a><conversations-list></conversations-list></side-navigation-content></bard-sidenav><div class="ql-editor" contenteditable="true"><p>记录这个问题</p></div><div data-test-id="send-button-container"><button aria-label="Envoyer"><mat-icon fonticon="arrow_upward"></mat-icon></button></div>';
     document.querySelector('a')!.onclick = (e) => e.preventDefault();
-    const sidebar = createSidebar(
-      () => scope,
-      () => [],
-      controller.signal,
-    );
+    const sidebar = createSidebar(() => scope, controller.signal);
     sidebar.sync();
     await settle();
     await settle();
@@ -203,7 +199,7 @@ it.each(['click', 'Enter'])(
     expect(document.querySelector('a[href="/app/right"]')?.hasAttribute('data-dag-filed-row')).toBe(
       true,
     );
-    expect(root.querySelector('.filed')?.textContent).toContain('研究笔记');
+    expect(root.querySelector('[data-chat-id="right"]')?.textContent).toContain('研究笔记');
     expect(pending).toBeNull();
   },
 );
@@ -351,11 +347,7 @@ it('mounts alongside the native sections, survives All collapsing, and follows a
   });
   document.body.innerHTML =
     '<bard-sidenav><infinite-scroller><expandable-section>Notebooks</expandable-section><expandable-section data-test-id="chats-expandable-section"><button>All</button><conversations-list></conversations-list></expandable-section></infinite-scroller></bard-sidenav>';
-  const sidebar = createSidebar(
-    () => scope,
-    () => [],
-    controller.signal,
-  );
+  const sidebar = createSidebar(() => scope, controller.signal);
   sidebar.sync();
   await settle();
   await settle();
@@ -398,11 +390,7 @@ it('hides filed rows only in All and restores them when unfiled or the account c
   store[scope.folder!] = filed;
   document.body.innerHTML =
     '<bard-sidenav><a href="/app/real">Outside</a><conversations-list><gem-nav-list-item data-test-id="conversation"><a href="/app/real">Filed</a><div class="hovered-trailing-content"><gem-icon class="conversation-pin-icon"></gem-icon></div></gem-nav-list-item><a href="/app/other">Other</a></conversations-list></bard-sidenav>';
-  const sidebar = createSidebar(
-    () => scope,
-    () => [],
-    controller.signal,
-  );
+  const sidebar = createSidebar(() => scope, controller.signal);
   sidebar.sync();
   const list = document.querySelector('conversations-list')!;
   const row = list.querySelector('gem-nav-list-item')!;
@@ -440,11 +428,7 @@ it('drags a folder before or after a sibling and saves both orders', async () =>
   store[scope.folder!] = folders;
   document.body.innerHTML =
     '<bard-sidenav><conversations-list></conversations-list></bard-sidenav>';
-  createSidebar(
-    () => scope,
-    () => [],
-    controller.signal,
-  ).sync();
+  createSidebar(() => scope, controller.signal).sync();
   const root = document.querySelector('dag-folders')!.shadowRoot!;
   const labels = () =>
     [...root.querySelectorAll('.folder-toggle')].map((b) => b.getAttribute('aria-label'));

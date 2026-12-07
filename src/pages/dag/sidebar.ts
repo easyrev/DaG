@@ -32,8 +32,8 @@ type Pending = {
 const scopeId = (s: Scope) => JSON.stringify([s.folder, s.personal, s.route]);
 export function createSidebar(
   getScope: () => Scope,
-  extras: () => [string, () => unknown][],
   signal: AbortSignal,
+  recoverDrafts?: () => Promise<void>,
 ) {
   const s = surface('folders');
   let state = emptyFolders(),
@@ -45,13 +45,64 @@ export function createSidebar(
     pending: Pending | null = null;
   let pendingRevision = 0,
     busy = false,
-    firstPending = true;
+    firstPending = true,
+    activeChatId = currentId() ?? '';
   const context = () => scopeId(getScope());
   const current = (id: string) => id === context() && !signal.aborted;
   const checked = (key: string) => {
     if (!current(key))
       throw new Error(uiText('The account changed. Select again.', '帐号已切换，请重新选择'));
   };
+  let voyagerChecked = false;
+  function readVoyagerLocalFolders() {
+    const found: ReturnType<typeof emptyFolders>[] = [];
+    const seenKeys = new Set<string>();
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || seenKeys.has(k)) continue;
+        if (!/^gvFolderData(?::acct:[a-z0-9]+)?$/.test(k)) continue;
+        seenKeys.add(k);
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.folders) && parsed.folders.length) found.push(parsed);
+      }
+      if (!found.length) {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (!k || !/^gvBackup_folders/.test(k)) continue;
+          const raw = localStorage.getItem(k);
+          if (!raw) continue;
+          const env = JSON.parse(raw);
+          const data = env?.data;
+          if (data && Array.isArray(data.folders) && data.folders.length) found.push(data);
+        }
+      }
+    } catch {
+      /* Ignore unreadable localStorage entries. */
+    }
+    return found;
+  }
+  async function tryAutoImportVoyager(id: string) {
+    if (voyagerChecked || state.folders.length > 0) return;
+    voyagerChecked = true;
+    const stored = await chrome.storage.local.get('dagVoyagerFoldersImported');
+    if (stored.dagVoyagerFoldersImported || !current(id)) return;
+    const sources = readVoyagerLocalFolders();
+    if (!sources.length) return;
+    for (const data of sources) {
+      await mutate({ type: 'merge', payload: exchange(data) }, id);
+    }
+    await chrome.storage.local.set({ dagVoyagerFoldersImported: true });
+    if (state.folders.length)
+      notice(
+        uiText(
+          `Folders imported from Voyager: ${state.folders.length}`,
+          `已从 Voyager 导入 ${state.folders.length} 个文件夹`,
+        ),
+      );
+  }
   async function read() {
     const id = context(),
       key = getScope().folder,
@@ -69,6 +120,7 @@ export function createSidebar(
         state = data;
         failure = '';
         render();
+        if (!state.folders.length) void tryAutoImportVoyager(id);
       }
     } catch (e) {
       if (version === ticket && current(id)) {
@@ -89,124 +141,247 @@ export function createSidebar(
       render();
     }
   }
-  function naming(folder?: Folder, parent: string | null = null) {
+  function naming(
+    folder?: Folder,
+    parent: string | null = null,
+    onCreated?: (createdId: string, createdName: string) => Promise<void> | void,
+  ) {
     const id = context(),
       d = dialog(
         folder ? uiText('Rename folder', '重命名文件夹') : uiText('New folder', '新建文件夹'),
       ),
       input = node('input');
     input.type = 'text';
-    input.placeholder = uiText('Folder name', '文件夹名称');
-    input.setAttribute('aria-label', input.placeholder);
+    input.placeholder = uiText('Enter a folder name', '输入文件夹名称');
+    input.setAttribute('aria-label', uiText('Folder name', '文件夹名称'));
     input.value = folder?.name ?? '';
     const submit = async () => {
-      if (!input.value.trim()) {
+      const trimmed = input.value.trim();
+      if (!trimmed) {
         input.focus();
         return;
       }
+      const createdId = folder ? folder.id : crypto.randomUUID();
       await mutate(
         folder
-          ? { type: 'rename', id: folder.id, name: input.value }
-          : { type: 'create', id: crypto.randomUUID(), name: input.value, parent },
+          ? { type: 'rename', id: folder.id, name: trimmed }
+          : { type: 'create', id: createdId, name: trimmed, parent },
         id,
       );
       d.close();
+      if (!folder && onCreated) await onCreated(createdId, trimmed);
     };
     d.body.append(input);
-    d.foot.append(button(uiText('Save', '保存'), submit, { cls: 'primary' }));
+    d.foot.append(
+      button(uiText('Cancel', '取消'), d.close, { cls: 'secondary' }),
+      button(folder ? uiText('Save', '保存') : uiText('Create', '创建'), submit, {
+        cls: 'primary',
+      }),
+    );
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.isComposing) run(submit);
     });
     input.focus();
     input.select();
   }
+  function currentFolderOf(ref: ConversationReference) {
+    for (const [fid, refs] of Object.entries(state.folderContents))
+      if (refs.some((c) => c.conversationId === ref.conversationId)) return fid;
+    return null;
+  }
   function selectFolder(ref: ConversationReference) {
     const id = context(),
-      d = dialog(uiText('Move to folder', '移动到文件夹'));
-    d.body.append(node('div', 'minor truncate', ref.title));
-    for (const f of state.folders)
-      d.body.append(
-        button(
-          f.name,
-          async () => {
-            await mutate({ type: 'place', folder: f.id, ref }, id);
+      assignedId = currentFolderOf(ref),
+      d = dialog(uiText('Add to folder', '加入文件夹'));
+    const preview = node('div', 'dialog-context');
+    preview.append(
+      icon('chat'),
+      node('span', 'truncate', ref.title || uiText('Current chat', '当前对话')),
+    );
+    d.body.append(preview);
+    const ordered = folderTree({
+      folders: state.folders.map((f) => ({ ...f, isExpanded: true })),
+      folderContents: state.folderContents,
+    });
+    const list = node('div', 'list bordered-list');
+    for (const { folder: f, depth } of ordered) {
+      const isCurrent = f.id === assignedId;
+      const pick = button(
+        f.name,
+        async () => {
+          if (isCurrent) {
             d.close();
-          },
-          { icon: 'folder' },
-        ),
+            return;
+          }
+          await mutate({ type: 'place', folder: f.id, ref }, id);
+          d.close();
+          notice(uiText(`Added to “${f.name}”`, `已加入「${f.name}」`));
+        },
+        { cls: 'folder-pick' + (isCurrent ? ' is-current' : '') },
       );
-    if (!state.folders.length)
+      pick.style.paddingInlineStart = 12 + Math.min(depth, 4) * 16 + 'px';
+      const lead = node('span', 'pick-icon');
+      lead.append(icon('folder'));
+      const label = node('span', 'truncate grow', f.name);
+      pick.replaceChildren(lead, label);
+      if (isCurrent) {
+        const mark = node('span', 'pick-current');
+        mark.append(icon('check'), node('span', '', uiText('Current', '当前')));
+        pick.append(mark);
+      }
+      list.append(pick);
+    }
+    if (ordered.length) d.body.append(list);
+    else
       d.body.append(
         node(
-          'span',
-          'minor',
-          uiText('Create a folder first to organize this chat.', '先创建一个文件夹即可归档对话。'),
+          'div',
+          'empty-state',
+          uiText(
+            'Create a folder to organize this chat.',
+            '还没有文件夹，新建一个即可归档当前对话。',
+          ),
         ),
       );
-    d.foot.append(
-      button(uiText('Remove from folder', '从文件夹移出'), async () => {
-        await mutate({ type: 'place', folder: null, ref }, id);
+    const createAndMove = button(
+      uiText('New folder', '新建文件夹'),
+      () => {
         d.close();
-      }),
+        naming(undefined, null, async (createdId, createdName) => {
+          await mutate({ type: 'place', folder: createdId, ref }, id);
+          notice(uiText(`Added to “${createdName}”`, `已加入「${createdName}」`));
+        });
+      },
+      { icon: 'plus', cls: 'ghost-action' },
     );
+    d.foot.classList.add('foot-split');
+    const left = node('div', 'foot-left');
+    left.append(createAndMove);
+    const right = node('div', 'foot-right');
+    if (assignedId)
+      right.append(
+        button(
+          uiText('Remove from folder', '移出文件夹'),
+          async () => {
+            await mutate({ type: 'place', folder: null, ref }, id);
+            d.close();
+            notice(uiText('Removed from folder', '已从文件夹移出'));
+          },
+          { cls: 'danger-ghost' },
+        ),
+      );
+    right.append(button(uiText('Cancel', '取消'), d.close, { cls: 'secondary' }));
+    d.foot.append(left, right);
   }
   function addChats(folder: Folder) {
     const id = context(),
-      d = dialog(uiText('Add chats', '添加对话')),
+      d = dialog(uiText(`Add to “${folder.name}”`, `添加到「${folder.name}」`), { wide: true }),
       opts = [...nativeChats(getScope().route).values()].map((v) => v.ref);
     const here = currentRef(getScope().route);
     if (here && !opts.some((c) => c.conversationId === here.conversationId)) opts.unshift(here);
+    const existing = new Set((state.folderContents[folder.id] ?? []).map((c) => c.conversationId));
     const filter = node('input');
     filter.type = 'search';
-    filter.placeholder = uiText('Filter loaded sidebar chats', '筛选侧栏已加载的对话');
-    filter.setAttribute('aria-label', filter.placeholder);
-    const list = node('div', 'list');
+    filter.placeholder = uiText('Search loaded sidebar chats…', '搜索侧栏已加载的对话…');
+    filter.setAttribute(
+      'aria-label',
+      uiText('Filter loaded sidebar chats', '筛选侧栏已加载的对话'),
+    );
+    const list = node('div', 'list bordered-list');
     const picks = new Set<string>();
+    const meta = node('span', 'minor');
+    const go = button(
+      uiText('Add', '添加'),
+      async () => {
+        if (!picks.size) return;
+        go.disabled = true;
+        try {
+          let added = 0;
+          for (const ref of opts)
+            if (picks.has(ref.conversationId)) {
+              await mutate({ type: 'place', folder: folder.id, ref }, id);
+              added++;
+            }
+          d.close();
+          if (added)
+            notice(
+              uiText(
+                `Added to “${folder.name}”: ${added}`,
+                `已添加 ${added} 段对话到「${folder.name}」`,
+              ),
+            );
+        } finally {
+          go.disabled = !picks.size;
+        }
+      },
+      { cls: 'primary' },
+    );
+    const syncCount = () => {
+      go.disabled = !picks.size;
+      const span = go.querySelector('span');
+      const label = picks.size
+        ? uiText('Add (', '添加 (') + picks.size + ')'
+        : uiText('Add', '添加');
+      if (span) span.textContent = label;
+      go.title = label;
+      go.setAttribute('aria-label', label);
+      meta.textContent = picks.size
+        ? uiText(`Selected chats: ${picks.size}`, `已选 ${picks.size} 段对话`)
+        : uiText(`Available chats: ${opts.length}`, `共 ${opts.length} 段可用对话`);
+    };
     for (const ref of opts) {
-      const row = node('label', 'choice'),
+      const already = existing.has(ref.conversationId);
+      const row = node('label', 'choice' + (already ? ' is-disabled' : '')),
         cb = node('input');
       cb.type = 'checkbox';
+      cb.checked = already;
+      cb.disabled = already;
       cb.onchange = () => {
         if (cb.checked) picks.add(ref.conversationId);
         else picks.delete(ref.conversationId);
+        row.classList.toggle('is-selected', cb.checked);
+        syncCount();
       };
-      row.append(cb, node('span', 'truncate', ref.title));
+      row.append(
+        cb,
+        node('span', 'truncate grow', ref.title || uiText('Untitled chat', '未命名对话')),
+      );
+      if (already)
+        row.append(node('span', 'choice-badge', uiText('Already in folder', '已在其中')));
       list.append(row);
     }
+    const emptySearch = node('div', 'empty-state', uiText('No matching chats', '没有匹配的对话'));
+    emptySearch.hidden = true;
     filter.oninput = () => {
-      for (const el of list.children)
-        (el as HTMLElement).hidden = !(el.textContent ?? '')
-          .toLowerCase()
-          .includes(filter.value.toLowerCase());
+      const q = filter.value.trim().toLowerCase();
+      let shown = 0;
+      for (const el of list.children) {
+        if (el === emptySearch) continue;
+        const match = !q || (el.textContent ?? '').toLowerCase().includes(q);
+        (el as HTMLElement).hidden = !match;
+        if (match) shown++;
+      }
+      emptySearch.hidden = shown > 0 || !opts.length;
     };
     if (!opts.length)
       list.append(
         node(
-          'span',
-          'minor',
+          'div',
+          'empty-state',
           uiText(
             'Open a chat or expand recent chats in the Gemini sidebar first.',
             '打开一段对话，或先展开 Gemini 的最近对话列表。',
           ),
         ),
       );
+    else list.append(emptySearch);
     d.body.append(filter, list);
-    const go = button(
-      uiText(`Add to “${folder.name}”`, `添加到「${folder.name}」`),
-      async () => {
-        go.disabled = true;
-        try {
-          for (const ref of opts)
-            if (picks.has(ref.conversationId))
-              await mutate({ type: 'place', folder: folder.id, ref }, id);
-          d.close();
-        } finally {
-          go.disabled = false;
-        }
-      },
-      { cls: 'primary' },
-    );
-    d.foot.append(go);
+    syncCount();
+    d.foot.classList.add('foot-split');
+    const right = node('div', 'foot-right');
+    right.append(button(uiText('Cancel', '取消'), d.close, { cls: 'secondary' }), go);
+    d.foot.append(meta, right);
+    if (opts.length) filter.focus();
   }
   function removeFolder(f: Folder) {
     const id = context(),
@@ -214,7 +389,7 @@ export function createSidebar(
     d.body.append(
       node(
         'div',
-        '',
+        'minor',
         uiText(
           'Chats stay in Gemini. Subfolders move up one level.',
           '其中的对话仍在 Gemini，子文件夹会上移一级。',
@@ -222,7 +397,7 @@ export function createSidebar(
       ),
     );
     d.foot.append(
-      button(uiText('Cancel', '取消'), d.close),
+      button(uiText('Cancel', '取消'), d.close, { cls: 'secondary' }),
       button(
         uiText('Remove folder', '移除文件夹'),
         async () => {
@@ -270,13 +445,19 @@ export function createSidebar(
         { cls: 'primary' },
       ),
     );
-    const key = getScope().folder?.replace(/^dagFolderData/, 'gvFolderData');
-    const mirror = key && localStorage.getItem(key);
-    if (mirror)
+    const sources = readVoyagerLocalFolders();
+    if (sources.length)
       d.body.append(
         button(
           uiText('Import Voyager folders from this page', '导入本页的 Voyager 文件夹副本'),
-          () => load(exchange(JSON.parse(mirror))),
+          async () => {
+            for (const data of sources)
+              await mutate({ type: 'merge', payload: exchange(data) }, id);
+            await chrome.storage.local.set({ dagVoyagerFoldersImported: true });
+            d.close();
+            notice(uiText('Voyager folders imported', '已导入 Voyager 文件夹'));
+          },
+          { cls: 'secondary' },
         ),
       );
   }
@@ -298,10 +479,11 @@ export function createSidebar(
     });
     checked(id);
     openNew();
+    const folderName = state.folders.find((f) => f.id === folder)?.name ?? '';
     notice(
       uiText(
-        `The next new chat will be added to “${state.folders.find((f) => f.id === folder)?.name}”`,
-        `下一段新对话会加入「${state.folders.find((f) => f.id === folder)?.name}」`,
+        `The next new chat will be added to “${folderName}”`,
+        `下一段新对话会加入「${folderName}」`,
       ),
     );
   }
@@ -465,24 +647,34 @@ export function createSidebar(
                 selectFolder(ref);
               },
             ],
-            [uiText('Import folders', '导入文件夹'), transfer],
+            ...(recoverDrafts
+              ? [
+                  [uiText('Recover unconfirmed messages', '找回待确认的消息'), recoverDrafts] as [
+                    string,
+                    () => unknown,
+                  ],
+                ]
+              : []),
+            [uiText('Import folder backup', '导入文件夹备份'), transfer],
             [
-              uiText('Export folders', '导出文件夹'),
+              uiText('Export folder backup (JSON)', '导出文件夹备份 (JSON)'),
               () => {
                 if (failure) throw new Error(failure);
                 saveFile(
-                  uiText('DaG folders.json', 'DaG 文件夹.json'),
+                  uiText('DaG folder backup.json', 'DaG 文件夹备份.json'),
                   new Blob([JSON.stringify(exchange(state), null, 2)], {
                     type: 'application/json',
                   }),
                 );
+                notice(uiText('Folder backup exported', '已导出文件夹结构备份'));
               },
             ],
-            ...extras(),
           ]),
         { icon: 'more', small: true },
       );
-    top.append(title, node('div', 'grow'), add, more);
+    const headingActions = node('div', 'folder-heading-actions');
+    headingActions.append(add, more);
+    top.append(title, headingActions);
     area.append(top, contents);
     add.disabled = !getScope().folder || !!failure;
     more.disabled = !getScope().folder;
@@ -490,7 +682,16 @@ export function createSidebar(
       contents.append(button(failure + uiText(' · Retry', ' · 重试'), read, { cls: 'minor' }));
     if (!getScope().folder)
       contents.append(
-        node('span', 'minor', uiText('Identifying Gemini account', '正在识别 Gemini 帐号')),
+        node('span', 'folder-empty', uiText('Identifying Gemini account', '正在识别 Gemini 帐号')),
+      );
+    activeChatId = currentId() ?? '';
+    if (!failure && getScope().folder && !state.folders.length)
+      contents.append(
+        node(
+          'span',
+          'folder-empty',
+          uiText('Click + to create a folder', '点击右上角 + 新建文件夹'),
+        ),
       );
     let dragging: Folder | null = null;
     let indicator: HTMLElement | null = null;
@@ -501,13 +702,22 @@ export function createSidebar(
     if (!failure)
       for (const { folder: f, depth } of folderTree(state)) {
         const row = node('div', 'row folder-row');
-        row.style.paddingInlineStart = Math.min(depth, 5) * 10 + 'px';
+        row.style.paddingInlineStart = Math.min(depth, 5) * 14 + 'px';
+        const items = state.folderContents[f.id] ?? [];
+        const expanded = f.isExpanded !== false;
         const toggle = button(
           f.name,
-          () => mutate({ type: 'expand', id: f.id, value: f.isExpanded === false }, id),
-          { icon: f.isExpanded === false ? 'arrow' : 'down', cls: 'grow folder-toggle' },
+          () => mutate({ type: 'expand', id: f.id, value: !expanded }, id),
+          { cls: 'grow folder-toggle' },
         );
-        toggle.setAttribute('aria-expanded', String(f.isExpanded !== false));
+        const iconSlot = node('span', 'folder-icon-slot');
+        const glyph = node('span', 'folder-glyph');
+        glyph.append(icon('folder'));
+        const chev = node('span', 'folder-chevron');
+        chev.append(icon(expanded ? 'down' : 'arrow'));
+        iconSlot.append(glyph, chev);
+        toggle.replaceChildren(iconSlot, node('span', 'truncate', f.name));
+        toggle.setAttribute('aria-expanded', String(expanded));
         const more = button(
           uiText(`Actions for ${f.name}`, `${f.name}的操作`),
           () =>
@@ -520,7 +730,9 @@ export function createSidebar(
             ]),
           { icon: 'more', small: true, cls: 'reveal' },
         );
-        row.append(toggle, more);
+        row.append(toggle);
+        if (items.length) row.append(node('span', 'folder-count', String(items.length)));
+        row.append(more);
         toggle.draggable = true;
         toggle.title = uiText('Drag to reorder folders at this level', '拖动调整同级文件夹顺序');
         toggle.addEventListener('dragstart', (e) => {
@@ -583,10 +795,14 @@ export function createSidebar(
           if (ref) run(() => mutate({ type: 'place', folder: f.id, ref }, id));
         });
         contents.append(row);
-        if (f.isExpanded === false) continue;
-        for (const ref of state.folderContents[f.id] ?? []) {
-          const item = node('div', 'row');
-          item.style.paddingInlineStart = Math.min(depth + 1, 6) * 10 + 'px';
+        if (!expanded || !items.length) continue;
+        const branch = node('div', 'folder-branch');
+        branch.style.marginInlineStart = Math.min(depth, 5) * 14 + 17 + 'px';
+        for (const ref of items) {
+          const item = node('div', 'row chat-row');
+          item.dataset.chatId = ref.conversationId;
+          const isCurrent = !!activeChatId && ref.conversationId === activeChatId;
+          if (isCurrent) item.setAttribute('data-active', '');
           const link = button(
             ref.title || uiText('Chat', '对话'),
             () => openChat(ref, getScope().route),
@@ -594,14 +810,16 @@ export function createSidebar(
               cls: 'grow filed',
             },
           );
-          const act = button(uiText('Move this chat', '移动此对话'), () => selectFolder(ref), {
+          if (isCurrent) link.setAttribute('aria-current', 'page');
+          const act = button(uiText('Add to folder', '加入文件夹'), () => selectFolder(ref), {
             icon: 'more',
             small: true,
             cls: 'reveal',
           });
           item.append(link, act);
-          contents.append(item);
+          branch.append(item);
         }
+        contents.append(branch);
       }
     s.root.replaceChildren(area);
   }
@@ -651,6 +869,19 @@ export function createSidebar(
       if (narrow !== nextNarrow) {
         narrow = nextNarrow;
         render();
+      }
+      const nextChatId = currentId() ?? '';
+      if (nextChatId !== activeChatId) {
+        activeChatId = nextChatId;
+        for (const item of s.root.querySelectorAll<HTMLElement>('[data-chat-id]')) {
+          const isCurrent = !!activeChatId && item.dataset.chatId === activeChatId;
+          item.toggleAttribute('data-active', isCurrent);
+          const link = item.querySelector<HTMLButtonElement>('.filed');
+          if (link) {
+            if (isCurrent) link.setAttribute('aria-current', 'page');
+            else link.removeAttribute('aria-current');
+          }
+        }
       }
       if (loaded !== context()) void read();
       reconcilePending();

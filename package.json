@@ -7,6 +7,7 @@
   "scripts": {
     "build": "vite build --config vite.config.dag.ts",
     "build:dag": "bun run build",
+    "release:package": "bash scripts/package-release.sh",
     "dev:dag": "vite build --watch --mode development --config vite.config.dag.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --maxWorkers=1",

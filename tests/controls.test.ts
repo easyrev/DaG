@@ -62,7 +62,7 @@ describe('personal controls', () => {
     expect(store[key]).toMatchObject({ text: '', at: 4 });
     expect(await storeDraft(key, first)).toBe(false);
   });
-  it('inserts newly loaded questions before known ones, preserves stars across remount, and ignores upsells', async () => {
+  it('inserts newly loaded questions before known ones, preserves turn IDs across remount, and ignores upsells', async () => {
     const { mergeQuestions } = await import('../src/pages/dag/directory');
     const { modelOf } = await import('../src/pages/dag/model');
     const e = (id: string) => ({ id, label: id });

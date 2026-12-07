@@ -179,10 +179,17 @@ export function extract(root: HTMLElement, report?: 'clean' | 'sources') {
     linkSources(sources, el);
     if (!el.closest('pre,code')) el.remove();
   }
+  for (const eq of clone.querySelectorAll('[data-math]')) {
+    const tex = eq.getAttribute('data-math')?.trim();
+    if (tex) {
+      const f = eq.closest('.math-block,.math-display,.katex-display') ? '$$' : '$';
+      eq.replaceWith(f + tex + f);
+    }
+  }
   for (const eq of clone.querySelectorAll('.katex')) {
     const tex = eq.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
     if (tex) {
-      const f = eq.closest('.katex-display') ? '$$' : '$';
+      const f = eq.closest('.katex-display,.math-block,.math-display') ? '$$' : '$';
       eq.replaceWith(f + tex + f);
     }
   }

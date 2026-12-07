@@ -26,6 +26,9 @@ export default defineConfig({
     modulePreload: false,
     rolldownOptions: {
       input: { output: 'src/pages/dag/output.html', image: 'src/pages/dag/image.html' },
+      output: {
+        assetFileNames: 'assets/[name][extname]',
+      },
     },
   },
 });

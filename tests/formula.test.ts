@@ -1,0 +1,84 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { extract } from '../src/pages/dag/extract';
+
+let controller: AbortController;
+let writeText: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  controller = new AbortController();
+  Object.defineProperty(CSSStyleSheet.prototype, 'replaceSync', {
+    configurable: true,
+    value: () => {},
+  });
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  });
+});
+
+afterEach(() => {
+  controller.abort();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
+});
+
+describe('formula click-to-copy', () => {
+  it('copies display and inline Gemini data-math formulas with delimiters', async () => {
+    const { watchFormulas } = await import('../src/pages/dag/formula');
+    document.body.innerHTML = `
+      <div class="math-block" data-math="\\text{最大容忍时长} = 15\\text{s} \\times 3 = 45\\text{s}">
+        <span class="katex-display"><span class="katex"><span class="katex-html">45s</span></span></span>
+      </div>
+      <span class="math-inline" data-math="E = mc^2"><span class="katex">E=mc2</span></span>
+    `;
+    const sync = watchFormulas(controller.signal);
+    sync();
+
+    document.querySelector<HTMLElement>('.katex-html')!.click();
+    await Promise.resolve();
+    expect(writeText).toHaveBeenCalledWith(
+      '$$\\text{最大容忍时长} = 15\\text{s} \\times 3 = 45\\text{s}$$',
+    );
+
+    document.querySelector<HTMLElement>('.math-inline .katex')!.click();
+    await Promise.resolve();
+    expect(writeText).toHaveBeenCalledWith('$E = mc^2$');
+  });
+
+  it('ignores presentational inline arrows and falls back to KaTeX annotation', async () => {
+    const { extractFormulaLatex, findFormulaElement, formatFormulaLatex, watchFormulas } =
+      await import('../src/pages/dag/formula');
+    document.body.innerHTML = `
+      <span class="math-inline" data-math="\\rightarrow"><span class="katex">→</span></span>
+      <span class="katex-display"><span class="katex"><math><semantics><annotation encoding="application/x-tex">a^2 + b^2 = c^2</annotation></semantics></math></span></span>
+    `;
+    const sync = watchFormulas(controller.signal);
+    sync();
+
+    const arrow = document.querySelector<HTMLElement>('.math-inline')!;
+    expect(arrow.hasAttribute('data-dag-formula-ignored')).toBe(true);
+    arrow.click();
+    await Promise.resolve();
+    expect(writeText).not.toHaveBeenCalled();
+
+    const display = document.querySelector<HTMLElement>('.katex-display .katex')!;
+    expect(findFormulaElement(display)).toBe(document.querySelector('.katex-display'));
+    expect(extractFormulaLatex(findFormulaElement(display)!)).toBe('a^2 + b^2 = c^2');
+    expect(formatFormulaLatex('a^2 + b^2 = c^2', true)).toBe('$$a^2 + b^2 = c^2$$');
+
+    display.click();
+    await Promise.resolve();
+    expect(writeText).toHaveBeenCalledWith('$$a^2 + b^2 = c^2$$');
+  });
+
+  it('extracts Gemini data-math formulas into Markdown export', () => {
+    document.body.innerHTML =
+      '<div id="root"><p>公式 <span class="math-inline" data-math="x+1"><span class="katex-html" aria-hidden="true">x+1</span></span></p><div class="math-block" data-math="y = 2x"><span class="katex-html" aria-hidden="true">y=2x</span></div></div>';
+    const result = extract(document.getElementById('root')!);
+    expect(result.markdown).toContain('$x+1$');
+    expect(result.markdown).toContain('$$y = 2x$$');
+  });
+});

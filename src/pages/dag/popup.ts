@@ -1,11 +1,9 @@
-import { isolationKey } from './account';
 import { localizePage } from './localize-page';
 import { languageKey, watchLanguage } from './language-setting';
 import { languagePreference, uiText } from './locale';
 import { activeGeminiTab } from './runtime';
 import { readingControls, readingSettings, readingValue, type ReadingSetting } from './reading';
 
-document.querySelector('#version')!.textContent = chrome.runtime.getManifest().version;
 const radios = document.querySelectorAll<HTMLInputElement>('input[name="language"]');
 function renderLanguage() {
   for (const radio of radios) radio.checked = radio.value === languagePreference();
@@ -129,7 +127,6 @@ resetButton.onclick = () => {
 const optionSpecs = [
   ['dagTime', 'Show message times', '显示消息时间'],
   ['dagUsage', 'Show usage widget', '显示额度悬浮窗'],
-  [isolationKey, 'Separate folders by account', '按帐号分开文件夹'],
   ['dagNotify', 'Notify when replies finish', '后台回答完成时通知'],
 ] as const;
 
@@ -168,23 +165,14 @@ for (const [key, text, chinese] of optionSpecs) {
       );
       return;
     }
-    await chrome.storage[key === isolationKey ? 'sync' : 'local'].set({ [key]: cb.checked });
+    await chrome.storage.local.set({ [key]: cb.checked });
   };
 }
 
 renderLanguage();
 
-async function readIsolation() {
-  const saved = await chrome.storage.sync.get([isolationKey, 'gvAccountIsolationEnabled']);
-  optionBoxes.get(isolationKey)!.checked =
-    (saved[isolationKey] ?? saved.gvAccountIsolationEnabled) === true;
-}
-void readIsolation();
-
 let active = true;
 const storageListener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-  if (area === 'sync' && (changes[isolationKey] || changes.gvAccountIsolationEnabled))
-    void readIsolation();
   if (area !== 'local') return;
   for (const setting of readingSettings) {
     const change = changes[readingControls[setting].key];

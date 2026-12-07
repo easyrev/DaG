@@ -2,7 +2,7 @@ import { watchLanguage } from './language-setting';
 import { uiText } from './locale';
 import { connectOpenTabs, connectTab } from './connect';
 import { refreshUsage } from './manual-usage';
-import { transactBucket } from './buckets';
+import { migrateAccountFolders, transactBucket } from './buckets';
 import type { FolderChange } from './folders';
 import { handleDraft, type DraftOperation } from './draft-operations';
 import { putPacket, removePacket } from './packets';
@@ -40,34 +40,23 @@ async function handle(msg: Record<string, unknown>, sender: chrome.runtime.Messa
     case 'refresh-usage':
       return refreshUsage(msg.account, new URL(sender.url), sender.tab.windowId);
     case 'folders':
-      return navigator.locks.request('dag:' + key, () =>
-        transactBucket(
+      return navigator.locks.request('dag:' + key, async () => {
+        if (key === 'dagFolderData') await migrateAccountFolders();
+        return transactBucket(
           key,
           msg.mirror as Record<string, unknown> | undefined,
           msg.change as FolderChange | undefined,
-        ),
-      );
+        );
+      });
     case 'draft':
       return handleDraft({ ...msg, key } as DraftOperation, sender.tab.id);
-    case 'star':
     case 'time': {
-      const kind = msg.kind === 'star' ? 'stars' : 'time';
-      if (
-        !new RegExp('^dag(?::acct:[a-z0-9]+|:public):' + kind + ':').test(key) ||
-        typeof msg.id !== 'string'
-      )
+      if (!/^dag(?::acct:[a-z0-9]+|:public):time:/.test(key) || typeof msg.id !== 'string')
         throw Error(uiText('Invalid message ID', '无效的消息标识'));
       const id = msg.id;
       return navigator.locks.request(key, async () => {
         const current = (await chrome.storage.local.get(key))[key];
-        if (kind === 'stars') {
-          const ids = new Set<string>(current ?? []);
-          if (msg.value) ids.add(id);
-          else ids.delete(id);
-          await chrome.storage.local.set({ [key]: [...ids] });
-        } else {
-          await chrome.storage.local.set({ [key]: { ...current, [id]: msg.date } });
-        }
+        await chrome.storage.local.set({ [key]: { ...current, [id]: msg.date } });
         return true;
       });
     }

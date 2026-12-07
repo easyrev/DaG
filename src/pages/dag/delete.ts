@@ -124,7 +124,7 @@ export function batchDelete(getScope: () => Scope, signal: AbortSignal) {
     owner.personal === getScope().personal &&
     owner.folder === getScope().folder &&
     owner.route === getScope().route;
-  const d = dialog(uiText('Delete multiple chats', '批量删除对话')),
+  const d = dialog(uiText('Delete multiple chats', '批量删除对话'), { wide: true }),
     list = node('div', 'list'),
     picks = new Set<ConversationReference>(),
     count = node('span', 'minor');
@@ -170,29 +170,31 @@ export function batchDelete(getScope: () => Scope, signal: AbortSignal) {
     if (!current()) throw new Error(uiText('The account changed', '帐号已切换'));
     const chosen = [...picks];
     if (!chosen.length) return;
-    d.body.replaceChildren(
+    const callout = node('div', 'dialog-callout');
+    callout.append(
       node(
         'strong',
         '',
         uiText(
-          `Chats to permanently delete from Gemini: ${chosen.length}.`,
-          `将从 Gemini 永久删除 ${chosen.length} 段对话。`,
+          `Chats to permanently delete from Gemini: ${chosen.length}`,
+          `将从 Gemini 永久删除 ${chosen.length} 段对话`,
         ),
       ),
       node(
         'div',
         'minor',
         uiText(
-          'This also affects other devices signed in to this account.',
-          '此操作同时影响登录此帐号的其他设备。',
+          'This also deletes the chats on other devices signed in to this account. You cannot undo this.',
+          '此操作同时影响登录此帐号的其他设备，无法撤销。',
         ),
       ),
     );
+    d.body.replaceChildren(callout);
     const titles = node('div', 'list');
-    for (const ref of chosen) titles.append(node('div', 'truncate', ref.title));
+    for (const ref of chosen) titles.append(node('div', 'choice truncate', ref.title));
     d.body.append(titles);
     d.foot.replaceChildren(
-      button(uiText('Cancel', '取消'), d.close),
+      button(uiText('Cancel', '取消'), d.close, { cls: 'secondary' }),
       button(
         uiText(
           `Confirm deletion of selected chats: ${chosen.length}`,
@@ -210,14 +212,27 @@ export function batchDelete(getScope: () => Scope, signal: AbortSignal) {
     const s = surface('delete-progress'),
       panel = node('div', 'quota-pop'),
       wrap = node('div', 'quota'),
-      status = node('p');
+      status = node('p'),
+      track = node('div', 'meter-track'),
+      fill = node('div', 'meter-fill');
+    fill.style.width = '0%';
+    track.append(fill);
     let cancel = false,
       done = 0;
-    const stop = button(uiText('Stop after this chat', '完成当前项后停止'), () => {
-      cancel = true;
-      stop.disabled = true;
-    });
-    panel.append(status, stop);
+    const stop = button(
+      uiText('Stop after this chat', '完成当前项后停止'),
+      () => {
+        cancel = true;
+        stop.disabled = true;
+      },
+      { cls: 'secondary' },
+    );
+    panel.append(
+      node('strong', '', uiText('Deletion progress', '批量删除进度')),
+      status,
+      track,
+      stop,
+    );
     wrap.append(panel);
     s.root.append(wrap);
     document.body.append(s.el);
@@ -234,6 +249,7 @@ export function batchDelete(getScope: () => Scope, signal: AbortSignal) {
         status.textContent = uiText('Deleting ', '正在删除 ') + (done + 1) + ' / ' + chosen.length;
         await deleteNative(ref, owner.route, () => current() && !interrupted);
         done++;
+        fill.style.width = `${Math.round((done / chosen.length) * 100)}%`;
         if (owner.folder && current())
           await folderRequest(owner.folder, { type: 'place', folder: null, ref });
       }
@@ -253,7 +269,7 @@ export function batchDelete(getScope: () => Scope, signal: AbortSignal) {
     }
     intent.abort();
     stop.remove();
-    panel.append(button(uiText('Done', '完成'), () => s.el.remove()));
+    panel.append(button(uiText('Done', '完成'), () => s.el.remove(), { cls: 'primary' }));
     if (done === chosen.length) {
       s.el.remove();
       notice(uiText(`Chats deleted: ${done}`, `已删除 ${done} 段对话`));

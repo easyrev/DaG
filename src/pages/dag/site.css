@@ -44,7 +44,7 @@
 }
 
 ::highlight(dag-jump) {
-  background-color: #e4bd5680;
+  background-color: light-dark(rgb(26 115 232 / 20%), rgb(138 180 248 / 28%));
   color: inherit;
 }
 
@@ -59,6 +59,45 @@
   article[data-author='user']
 ) {
   scroll-margin-block-start: 72px;
+}
+
+/* Click-to-copy math formulas */
+:is(.math-inline, .math-block, .math-display, [data-math]):not([data-dag-formula-ignored]) {
+  cursor: pointer;
+  border-radius: 6px;
+  transition:
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+:is(.math-inline, .math-block, .math-display, [data-math]):not([data-dag-formula-ignored]):hover {
+  background-color: light-dark(rgb(26 115 232 / 8%), rgb(138 180 248 / 12%));
+  box-shadow: 0 0 0 1px light-dark(rgb(26 115 232 / 22%), rgb(138 180 248 / 28%));
+}
+
+.katex:not([data-dag-formula-ignored]) {
+  cursor: pointer;
+  border-radius: 4px;
+  transition:
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.katex:not([data-dag-formula-ignored]):hover {
+  background-color: light-dark(rgb(26 115 232 / 8%), rgb(138 180 248 / 12%));
+  box-shadow: 0 0 0 1px light-dark(rgb(26 115 232 / 22%), rgb(138 180 248 / 28%));
+}
+
+:is(.math-inline, .math-block, .math-display, [data-math]) .katex:hover,
+:is(.ql-editor, [contenteditable='true'])
+  :is(.math-inline, .math-block, .math-display, [data-math], .katex):hover {
+  background-color: transparent;
+  box-shadow: none;
+}
+
+:is(.ql-editor, [contenteditable='true'])
+  :is(.math-inline, .math-block, .math-display, [data-math], .katex) {
+  cursor: text;
 }
 
 [data-dag-filed-row] {

@@ -1,5 +1,4 @@
 import { uiText } from './locale';
-import { request } from './bridge';
 import { currentId, questionText, sharedPage, turns, type Turn, waitFor } from './gemini';
 import { outlineView, type Entry } from './outline-view';
 
@@ -23,11 +22,7 @@ function viewport(el: HTMLElement) {
     if (/^(auto|scroll|overlay)$/.test(getComputedStyle(p).overflowY)) return p;
   return document.scrollingElement ?? document.documentElement;
 }
-export function directory(
-  account: () => string | null,
-  openExport: () => void,
-  signal: AbortSignal,
-) {
+export function directory(account: () => string | null, signal: AbortSignal) {
   let entries: Entry[] = [],
     mounted: Turn[] = [],
     stars = new Set<string>();
@@ -37,8 +32,7 @@ export function directory(
     jump = 0,
     hiTimer = 0,
     frame = 0;
-  let openChanged = false,
-    starRevision = 0;
+  let starRevision = 0;
   let scroll: Element | null = null;
   const owners = new WeakMap<HTMLElement, Entry & { route: string; key: string }>();
   const hi = 'dag-jump';
@@ -46,19 +40,7 @@ export function directory(
     const a = account() || (sharedPage() ? 'dag:public' : '');
     return a ? a + ':stars:' + (currentId() || location.pathname) : '';
   }
-  const view = outlineView(
-    go,
-    async (id) => {
-      if (!key || key !== storageKey() || route !== location.pathname)
-        throw new Error(uiText('Wait for Gemini to load this chat', '请等待 Gemini 载入当前对话'));
-      await request('star', { key, id, value: !stars.has(id) });
-    },
-    (value) => {
-      openChanged = true;
-      void chrome.storage.local.set({ dagOutlineOpen: value });
-    },
-    openExport,
-  );
+  const view = outlineView(go);
   const questions = () => turns().filter((t) => t.role === 'user');
   function track() {
     frame = 0;
@@ -141,15 +123,8 @@ export function directory(
       starRevision++;
       setStars(c[key].newValue);
     }
-    if (c.dagOutlineOpen) {
-      openChanged = true;
-      view.setOpen(c.dagOutlineOpen.newValue === true);
-    }
   };
   chrome.storage.onChanged.addListener(changed);
-  void chrome.storage.local.get('dagOutlineOpen').then((v) => {
-    if (!signal.aborted && !openChanged) view.setOpen(v.dagOutlineOpen === true);
-  });
   signal.addEventListener('abort', () => {
     if (chrome.runtime?.id) chrome.storage.onChanged.removeListener(changed);
     jump++;
@@ -167,7 +142,7 @@ export function directory(
       stars = new Set();
       view.setActive('');
       view.update(entries, stars);
-      view.resetFilter();
+      view.resetRail();
       fingerprint = '';
       jump++;
       CSS.highlights.delete(hi);

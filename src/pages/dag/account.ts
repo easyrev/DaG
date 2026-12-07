@@ -3,7 +3,6 @@ export function hashString(input: string): string {
   for (let i = 0; i < input.length; i++) h = Math.imul(h ^ input.charCodeAt(i), 16777619);
   return (h >>> 0).toString(36);
 }
-export const isolationKey = 'gvAccountIsolationEnabledGemini';
 export function accountEmail(doc: Document): string | null {
   for (const el of doc.querySelectorAll(
     'a[href*="accounts.google.com"][aria-label*="@"],button[aria-label*="@"],[role="button"][aria-label*="@"],header [data-email],account-switcher [data-email]',
