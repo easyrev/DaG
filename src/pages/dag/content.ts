@@ -2,6 +2,7 @@ import './width.css';
 import './site.css';
 import { accountEmail, isolationKey, scopes, type Profiles } from './account';
 import { directory } from './directory';
+import { draftRecovery } from './draft-recovery';
 import { watchDrafts } from './drafts';
 import { chatPage, sharedPage, turns } from './gemini';
 import { manageModel } from './model';
@@ -39,7 +40,8 @@ const liveScope = () => scopes(location.pathname, accountEmail(document), map, s
 const personal = () => liveScope().personal;
 const model = manageModel(personal, signal),
   usage = usagePanel(getScope, signal),
-  draft = watchDrafts(personal, signal);
+  draft = watchDrafts(personal, signal),
+  recovery = draftRecovery(personal, signal);
 const openExport = () => import('./export-ui').then((m) => m.exportDialog(getScope().route));
 const openBatch = () => import('./delete').then((m) => m.batchDelete(liveScope, signal));
 const sidebar = createSidebar(
@@ -48,6 +50,7 @@ const sidebar = createSidebar(
     ['导出对话', openExport],
     ['批量删除对话', openBatch],
     ['记住当前模型', model.remember],
+    ['找回待确认的消息', recovery.open],
   ],
   signal,
 );
@@ -98,6 +101,7 @@ function sync() {
     sidebar.sync();
     usage.sync(flags.dagUsage);
   }
+  recovery.sync();
   draft();
   model.sync();
   const all = chat || share ? turns() : [];

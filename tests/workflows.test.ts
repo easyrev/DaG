@@ -8,7 +8,9 @@ let controller: AbortController;
 let store: Record<string, unknown>;
 let pending: unknown;
 let listeners: Set<(v: object, area: string) => void>;
-const settle = () => new Promise<void>((r) => queueMicrotask(r));
+const settle = async () => {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+};
 beforeEach(() => {
   controller = lifetime();
   store = {};
@@ -42,6 +44,17 @@ beforeEach(() => {
           return { ok: true, value };
         }
         if (m.kind === 'draft') {
+          if ('op' in m && (m.op === 'remember' || m.op === 'forget')) return { ok: true };
+          if (m.key.endsWith(':draft:new')) m.key += '-tab1';
+          if ('op' in m && m.op === 'read')
+            return {
+              ok: true,
+              value: {
+                slot: m.key.endsWith(':draft:new-tab1') ? 'new-tab1' : undefined,
+                draft: store[m.key],
+              },
+            };
+          if ('op' in m && m.op === 'promote') return { ok: true };
           const old = store[m.key] as Draft | undefined;
           if (!m.expected || old?.at === m.expected.at) store[m.key] = m.value;
           return { ok: true };
@@ -85,11 +98,13 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
+  sessionStorage.clear();
   history.replaceState(null, '', '/');
 });
 it('restores multiline Quill drafts, respects existing input, and clears only after the matching prompt appears', async () => {
   const { watchDrafts } = await import('../src/pages/dag/drafts');
-  const key = 'dag:acct:a:draft:new';
+  sessionStorage.setItem('dag:draft-slot:dag:acct:a', 'new-tab1');
+  const key = 'dag:acct:a:draft:new-tab1';
   store[key] = { text: '第一段  \n\n最后一行 ', at: 100, writer: 'previous' };
   document.body.innerHTML =
     '<div class="ql-editor" contenteditable="true"></div><button data-test-id="send-button"></button>';
