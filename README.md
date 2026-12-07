@@ -1,4 +1,6 @@
-# DaG
+<h1 align="center">
+  <img src="assets/brand/dag-wordmark.svg" alt="DaG" width="300" />
+</h1>
 
 DaG 是桌面 Chrome 上的 Gemini 阅读和对话整理工具。左侧的「文件夹」与 Gemini 的 Notebooks、All 并列，可独立收起。右侧的短线标出每次提问和当前阅读位置。点 Chrome 工具栏中的 DaG 可调整正文宽度、字号、最大标题和行距。
 
