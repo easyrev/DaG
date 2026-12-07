@@ -16,13 +16,17 @@ function browser() {
   const activated = event<[{ tabId: number }]>();
   const tabs = {
     create: vi.fn(async () => ({ id: 27 })),
+    sendMessage: vi.fn(async (): Promise<unknown> => null),
     update: vi.fn(async () => ({})),
     get: async () => ({ active: false }),
     remove: vi.fn(async () => {}),
     onActivated: activated,
     onRemoved: event<[number]>(),
   };
-  vi.stubGlobal('chrome', { tabs, storage: { onChanged: changed } });
+  vi.stubGlobal('chrome', {
+    tabs,
+    storage: { local: { set: vi.fn(async () => {}) }, onChanged: changed },
+  });
   return { tabs, changed, activated };
 }
 const url = new URL('https://gemini.google.com/u/2/app/thread');
@@ -100,4 +104,26 @@ it('queries only on a refresh click and keeps the last reading visible after an 
   } finally {
     controller.abort();
   }
+});
+
+it('reads the temporary tab directly when no storage change reaches the worker', async () => {
+  const { tabs } = browser();
+  const account = 'dag:acct:a';
+  const metrics = {
+    daily: { percent: '7%', detail: '' },
+    weekly: { percent: '21%', detail: '' },
+    at: Date.now(),
+  };
+  tabs.sendMessage
+    .mockRejectedValueOnce(new Error('No listener yet'))
+    .mockResolvedValueOnce({ ok: true, value: { ...metrics, account: 'dag:acct:b' } })
+    .mockResolvedValueOnce({ ok: true, value: { ...metrics, account } });
+  const result = refreshUsage(account, url, 8);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(chrome.storage.local.set).not.toHaveBeenCalled();
+  expect(tabs.remove).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(500);
+  await expect(result).resolves.toEqual(metrics);
+  expect(chrome.storage.local.set).toHaveBeenCalledWith({ [account + ':usage']: metrics });
+  expect(tabs.remove).toHaveBeenCalledWith(27);
 });

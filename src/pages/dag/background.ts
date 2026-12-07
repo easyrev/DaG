@@ -34,8 +34,7 @@ async function handle(msg: Record<string, unknown>, sender: chrome.runtime.Messa
   const tabKey = 'dagPending:' + sender.tab.id;
   switch (msg.kind) {
     case 'refresh-usage':
-      await refreshUsage(msg.account, new URL(sender.url), sender.tab.windowId);
-      return true;
+      return refreshUsage(msg.account, new URL(sender.url), sender.tab.windowId);
     case 'folders':
       return navigator.locks.request('dag:' + key, () =>
         transactBucket(

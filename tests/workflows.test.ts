@@ -123,54 +123,75 @@ it('restores multiline Quill drafts, respects existing input, and clears only af
   await settle();
   expect(next.textContent).toBe('Gemini 原有的输入');
 });
-it('associates the actual submitted first prompt with its folder, preserving native Recents', async () => {
-  const { createSidebar } = await import('../src/pages/dag/sidebar');
-  const scope = scopes('/app', 'a@example.org', {}, false);
-  const key = scope.folder!;
-  store[key] = applyFolderChange(emptyFolders(), {
-    type: 'create',
-    id: 'f',
-    name: '研究',
-    parent: null,
-  });
-  document.body.innerHTML =
-    '<bard-sidenav><side-navigation-content><a aria-label="New chat" href="/app"></a><conversations-list></conversations-list></side-navigation-content></bard-sidenav><div class="ql-editor" contenteditable="true"><p>记录这个问题</p></div><button data-test-id="send-button"></button>';
-  document.querySelector('a')!.onclick = (e) => e.preventDefault();
-  const sidebar = createSidebar(
-    () => scope,
-    () => [],
-    controller.signal,
-  );
-  sidebar.sync();
-  await settle();
-  await settle();
-  const root = document.querySelector('dag-folders')!.shadowRoot!;
-  root.querySelector<HTMLButtonElement>('[aria-label="研究的操作"]')!.click();
-  root.querySelector<HTMLButtonElement>('[aria-label="在这里开新对话"]')!.click();
-  await settle();
-  await settle();
-  document.querySelector<HTMLButtonElement>('[data-test-id="send-button"]')!.click();
-  history.pushState(null, '', '/app/wrong');
-  const question = document.createElement('user-query');
-  question.innerHTML = '<span class="query-text-line">other</span>';
-  document.body.append(question);
-  sidebar.sync();
-  await settle();
-  expect((store[key] as ReturnType<typeof emptyFolders>).folderContents.f).toEqual([]);
-  history.pushState(null, '', '/app/right');
-  question.querySelector('span')!.textContent = '记录这个问题';
-  document.querySelector('conversations-list')!.innerHTML = '<a href="/app/right">研究笔记</a>';
-  sidebar.sync();
-  await settle();
-  await settle();
-  await settle();
-  expect((store[key] as ReturnType<typeof emptyFolders>).folderContents.f[0]).toMatchObject({
-    conversationId: 'right',
-    title: '研究笔记',
-  });
-  expect(document.querySelector('a[href="/app/right"]')).toBeTruthy();
-  expect(pending).toBeNull();
-});
+it.each(['click', 'Enter'])(
+  'files the submitted first prompt and hides its All row after %s',
+  async (method) => {
+    const { createSidebar } = await import('../src/pages/dag/sidebar');
+    const scope = scopes('/app', 'a@example.org', {}, false);
+    const key = scope.folder!;
+    store[key] = applyFolderChange(emptyFolders(), {
+      type: 'create',
+      id: 'f',
+      name: '研究',
+      parent: null,
+    });
+    document.body.innerHTML =
+      '<bard-sidenav><side-navigation-content><a aria-label="New chat" href="/app"></a><conversations-list></conversations-list></side-navigation-content></bard-sidenav><div class="ql-editor" contenteditable="true"><p>记录这个问题</p></div><div data-test-id="send-button-container"><button aria-label="Envoyer"><mat-icon fonticon="arrow_upward"></mat-icon></button></div>';
+    document.querySelector('a')!.onclick = (e) => e.preventDefault();
+    const sidebar = createSidebar(
+      () => scope,
+      () => [],
+      controller.signal,
+    );
+    sidebar.sync();
+    await settle();
+    await settle();
+    const root = document.querySelector('dag-folders')!.shadowRoot!;
+    root.querySelector<HTMLButtonElement>('[aria-label="研究的操作"]')!.click();
+    root.querySelector<HTMLButtonElement>('[aria-label="在这里开新对话"]')!.click();
+    await settle();
+    await settle();
+    if (method === 'click') {
+      document.querySelector<HTMLElement>('mat-icon')!.click();
+    } else {
+      // A host capture listener may consume Enter and clear the editor before document listeners.
+      document.addEventListener(
+        'keydown',
+        (event) => {
+          document.querySelector('.ql-editor')!.textContent = '';
+          event.stopImmediatePropagation();
+        },
+        { capture: true, once: true, signal: controller.signal },
+      );
+      document
+        .querySelector('.ql-editor')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    }
+    history.pushState(null, '', '/app/wrong');
+    const question = document.createElement('user-query');
+    question.innerHTML = '<span class="query-text-line">other</span>';
+    document.body.append(question);
+    sidebar.sync();
+    await settle();
+    expect((store[key] as ReturnType<typeof emptyFolders>).folderContents.f).toEqual([]);
+    history.pushState(null, '', '/app/right');
+    question.querySelector('span')!.textContent = '记录这个问题';
+    document.querySelector('conversations-list')!.innerHTML = '<a href="/app/right">研究笔记</a>';
+    sidebar.sync();
+    await settle();
+    await settle();
+    await settle();
+    expect((store[key] as ReturnType<typeof emptyFolders>).folderContents.f[0]).toMatchObject({
+      conversationId: 'right',
+      title: '研究笔记',
+    });
+    expect(document.querySelector('a[href="/app/right"]')?.hasAttribute('data-dag-filed-row')).toBe(
+      true,
+    );
+    expect(root.querySelector('.filed')?.textContent).toContain('研究笔记');
+    expect(pending).toBeNull();
+  },
+);
 it('selects a saved native model ID on a new chat and verifies the site-selected ID', async () => {
   const { manageModel } = await import('../src/pages/dag/model');
   const key = 'dag:acct:a:model';

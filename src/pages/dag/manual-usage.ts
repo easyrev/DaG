@@ -1,6 +1,5 @@
-// One user click opens Gemini's official usage page in an inactive tab. Its existing
-// content reader writes the same account-scoped snapshot as a normal visit.
-const pending = new Map<string, Promise<void>>();
+import type { Usage } from './quota';
+const pending = new Map<string, Promise<Usage>>();
 
 export function refreshUsage(account: unknown, page: URL, windowId: number) {
   if (
@@ -29,18 +28,43 @@ async function readOfficialPage(url: string, key: string, windowId: number) {
   const activated = (active: chrome.tabs.OnActivatedInfo) => {
     if (active.tabId === id) claimed = true;
   };
-  let finish!: () => void, fail!: (error: Error) => void;
-  const result = new Promise<void>((resolve, reject) => {
+  let finish!: (value: Usage) => void, fail!: (error: Error) => void;
+  const result = new Promise<Usage>((resolve, reject) => {
     finish = resolve;
     fail = reject;
   });
   const start = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  let latest: Usage;
+  function accept(value: Usage) {
+    latest = value;
+    if (value.daily && value.weekly) finish(value);
+    else if (!partial && (value.daily || value.weekly))
+      partial = setTimeout(() => finish(latest), 1200);
+  }
+  const sample = async () => {
+    try {
+      const reply = await chrome.tabs.sendMessage(id, { dagAction: 'read-usage' }, { frameId: 0 });
+      const value = reply?.value;
+      if (
+        !stopped &&
+        reply?.ok &&
+        value?.account + ':usage' === key &&
+        value.at >= start &&
+        (value.daily || value.weekly)
+      ) {
+        accept({ daily: value.daily, weekly: value.weekly, at: value.at });
+      }
+    } catch {
+      // Navigation can finish before the content script registers its listener.
+    }
+    if (!stopped) timer = setTimeout(sample, 500);
+  };
   const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
     const fresh = changes[key]?.newValue;
     if (area !== 'local' || !fresh || typeof fresh.at !== 'number' || fresh.at < start) return;
-    if (fresh.daily && fresh.weekly) finish();
-    // Some plans expose only one limit. Give a second metric that is still rendering time to arrive.
-    else if (!partial && (fresh.daily || fresh.weekly)) partial = setTimeout(finish, 1200);
+    accept(fresh);
   };
   const removed = (tabId: number) => {
     if (tabId === id) fail(new Error('官方限额页已关闭'));
@@ -54,8 +78,17 @@ async function readOfficialPage(url: string, key: string, windowId: number) {
   );
   try {
     // Register listeners before navigation so even a cached page can complete the read.
-    await Promise.all([chrome.tabs.update(id, { url }), result]);
+    const [, snapshot] = await Promise.all([
+      chrome.tabs.update(id, { url }).then(() => {
+        if (!stopped) void sample();
+      }),
+      result,
+    ]);
+    await chrome.storage.local.set({ [key]: snapshot });
+    return snapshot;
   } finally {
+    stopped = true;
+    clearTimeout(timer);
     clearTimeout(timeout);
     clearTimeout(partial);
     chrome.storage.onChanged.removeListener(changed);

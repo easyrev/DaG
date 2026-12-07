@@ -262,7 +262,7 @@ export function createSidebar(
     const value = composerText(editor()).trim().replace(/\s+/g, ' ');
     if (value) void setPending({ ...pending, sent: true, prompt: hashString(value) });
   }
-  document.addEventListener(
+  window.addEventListener(
     'click',
     (e) => {
       const el = e.target;
@@ -276,7 +276,7 @@ export function createSidebar(
     },
     { capture: true, signal },
   );
-  document.addEventListener(
+  window.addEventListener(
     'keydown',
     (e) => {
       if (
@@ -289,7 +289,7 @@ export function createSidebar(
     },
     { capture: true, signal },
   );
-  document.addEventListener(
+  window.addEventListener(
     'submit',
     (e) => {
       if (e.target instanceof Element && e.target.contains(editor() ?? null)) markSend();

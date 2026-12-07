@@ -212,6 +212,12 @@ const actions: Record<string, () => unknown> = {
   remember: model.remember,
   forget: model.forget,
   usage: usage.visit,
+  'read-usage': () => {
+    if (!prefsReady) return null;
+    const account = liveScope().personal;
+    const value = usage.readOfficial(account);
+    return value && { account, ...value, at: Date.now() };
+  },
   batch: openBatch,
 };
 const listener = (

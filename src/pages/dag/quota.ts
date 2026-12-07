@@ -6,7 +6,7 @@ interface Metric {
   percent: string;
   detail: string;
 }
-interface Usage {
+export interface Usage {
   daily: Metric | null;
   weekly: Metric | null;
   at: number;
@@ -64,7 +64,11 @@ export function usagePanel(getScope: () => Scope, signal: AbortSignal) {
     refreshError = '';
     render();
     try {
-      await request('refresh-usage', { account });
+      const fresh = await request<Usage>('refresh-usage', { account });
+      if (key === target && fresh?.at >= (snapshot?.at ?? 0)) {
+        load++;
+        snapshot = fresh;
+      }
     } catch (error) {
       if (key === target) refreshError = error instanceof Error ? error.message : '读取用量失败';
     } finally {
@@ -131,6 +135,28 @@ export function usagePanel(getScope: () => Scope, signal: AbortSignal) {
     if (chrome.runtime?.id) chrome.storage.onChanged.removeListener(change);
     s.el.remove();
   });
+  function readOfficial(account: string | null) {
+    if (!/^\/(?:u\/\d+\/)?usage\/?$/.test(location.pathname)) {
+      lastRoot = null;
+      signature = '';
+      return null;
+    }
+    if (!account) return null;
+    const root = usageRoot();
+    if (!root) return null;
+    const target = account + ':usage';
+    if (root !== lastRoot) {
+      lastRoot = root;
+      owner = target;
+      signature = '';
+    }
+    if (owner !== target) {
+      owner = '';
+      return null;
+    }
+    return readUsage(root);
+  }
+
   return {
     sync(show: boolean) {
       enabled = show;
@@ -152,26 +178,11 @@ export function usagePanel(getScope: () => Scope, signal: AbortSignal) {
             }
           });
       }
-      const official = /^\/(?:u\/\d+\/)?usage\/?$/.test(location.pathname);
-      if (official && key) {
-        const root = usageRoot();
-        if (root && root !== lastRoot) {
-          lastRoot = root;
-          owner = key;
-          signature = '';
-        }
-        if (root && owner !== key) owner = '';
-        if (root && owner === key) {
-          const value = readUsage(root);
-          if (value && signature !== JSON.stringify(value)) {
-            signature = JSON.stringify(value);
-            snapshot = { ...value, at: Date.now() };
-            void chrome.storage.local.set({ [key]: snapshot });
-          }
-        }
-      } else if (!official) {
-        lastRoot = null;
-        signature = '';
+      const value = readOfficial(scope.personal);
+      if (value && signature !== JSON.stringify(value)) {
+        signature = JSON.stringify(value);
+        snapshot = { ...value, at: Date.now() };
+        void chrome.storage.local.set({ [key]: snapshot });
       }
       if (!enabled || !chatPage() || !key) {
         s.el.remove();
@@ -182,6 +193,7 @@ export function usagePanel(getScope: () => Scope, signal: AbortSignal) {
         render();
       }
     },
+    readOfficial,
     visit,
   };
 }

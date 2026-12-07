@@ -10,7 +10,7 @@ const answerSelector =
 export const editorSelector =
   '[data-test-id="prompt-input"][contenteditable="true"],.ql-editor[contenteditable="true"],[data-testid="chat-input"][contenteditable="true"],rich-textarea [role="textbox"][contenteditable="true"],.input-area textarea';
 export const sendSelector =
-  '[data-test-id="send-button"],button.send-button,button[aria-label="Send message"],button[aria-label="发送消息"]';
+  '[data-test-id="send-button-container"] button:has(mat-icon[fonticon="arrow_upward"]),[data-test-id="send-button"],button.send-button,button[aria-label="Send message"],button[aria-label="发送消息"]';
 export const stopSelector =
   '[data-test-id="stop-response-button"],[data-test-id="stop-button"],button.stop,[aria-label="Stop response"],[aria-label="停止回答"]';
 export const newSelector =
