@@ -2,7 +2,7 @@ import { connectOpenTabs, connectTab } from './connect';
 import { refreshUsage } from './manual-usage';
 import { transactBucket } from './buckets';
 import type { FolderChange } from './folders';
-import { storeDraft, type Draft } from './draft-store';
+import { handleDraft, type DraftOperation } from './draft-operations';
 import { putPacket, removePacket } from './packets';
 import { renderAnswer } from './offscreen';
 import type { ExportMessage, Packet } from './extract';
@@ -44,7 +44,7 @@ async function handle(msg: Record<string, unknown>, sender: chrome.runtime.Messa
         ),
       );
     case 'draft':
-      return storeDraft(key, msg.value as Draft, msg.expected as Draft | undefined);
+      return handleDraft({ ...msg, key } as DraftOperation, sender.tab.id);
     case 'star':
     case 'time': {
       const kind = msg.kind === 'star' ? 'stars' : 'time';

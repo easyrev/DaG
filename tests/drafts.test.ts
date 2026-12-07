@@ -1,16 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { handleDraft, type DraftOperation } from '../src/pages/dag/draft-operations';
 import { storeDraft, type Draft } from '../src/pages/dag/draft-store';
 let watchDrafts: typeof import('../src/pages/dag/drafts').watchDrafts;
 import { composerText } from '../src/pages/dag/gemini';
 let controller: AbortController;
 let store: Record<string, unknown>;
+let tab: number;
 let writes: { key: string; value: Draft; expected?: Draft }[];
-const settle = async () => {
-  for (let i = 0; i < 4; i++) await Promise.resolve();
-};
+const nextTask = globalThis.setTimeout.bind(globalThis);
+const settle = () => new Promise<void>((resolve) => nextTask(resolve, 0));
 beforeEach(async () => {
   controller = new AbortController();
   store = {};
+  tab = 1;
+  const session: Record<string, unknown> = {};
+  let queued: Promise<unknown> = Promise.resolve();
   writes = [];
   sessionStorage.clear();
   history.replaceState(null, '', '/app');
@@ -20,22 +24,25 @@ beforeEach(async () => {
   });
   ({ watchDrafts } = await import('../src/pages/dag/drafts'));
   vi.stubGlobal('navigator', {
-    locks: { request: async (_key: string, fn: () => unknown) => fn() },
+    locks: { request: (_key: string, fn: () => unknown) => (queued = queued.then(fn)) },
   });
   vi.stubGlobal('chrome', {
     runtime: {
-      sendMessage: async (m: { kind: string; key: string; value?: Draft; expected?: Draft }) => {
-        if (m.kind === 'draft' && m.value) {
-          writes.push({ key: m.key, value: m.value, expected: m.expected });
-          await storeDraft(m.key, m.value, m.expected);
-          return { ok: true };
-        }
-        return { ok: true };
+      sendMessage: async (m: DraftOperation) => {
+        if (m.value) writes.push({ key: m.key, value: m.value, expected: m.expected });
+        return { ok: true, value: await handleDraft(m, tab) };
       },
     },
     storage: {
+      session: {
+        get: async (k: string) => ({ [k]: session[k] }),
+        set: async (v: Record<string, unknown>) => Object.assign(session, v),
+      },
       local: {
-        get: async (k: string | null) => (k === null ? { ...store } : { [k]: store[k] }),
+        get: async (k: string | string[] | null) =>
+          k === null
+            ? { ...store }
+            : Object.fromEntries([k].flat().map((key) => [key, store[key]])),
         set: async (v: Record<string, unknown>) => Object.assign(store, v),
         remove: async (keys: string | string[]) => {
           for (const k of Array.isArray(keys) ? keys : [keys]) delete store[k];
@@ -44,8 +51,9 @@ beforeEach(async () => {
     },
   });
 });
-afterEach(() => {
+afterEach(async () => {
   controller.abort();
+  await settle();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -141,8 +149,8 @@ describe('chat drafts', () => {
     await settle();
     const slot1 = sessionStorage.getItem('dag:draft-slot:dag:acct:a')!;
     tab1.abort();
-    // Tab 2 starts with a clean sessionStorage (different tab) and writes B.
-    sessionStorage.clear();
+    // A duplicated tab starts with the same page sessionStorage.
+    tab = 2;
     editor.innerHTML = '<p><br></p>';
     const tab2 = new AbortController();
     const sync2 = watchDrafts(() => 'dag:acct:a', tab2.signal);
@@ -156,6 +164,7 @@ describe('chat drafts', () => {
     expect(slot2).not.toBe(slot1);
     tab2.abort();
     // Reload Tab 1: restores A, sends A, clears slot1 while slot2 stays intact.
+    tab = 1;
     sessionStorage.setItem('dag:draft-slot:dag:acct:a', slot1);
     editor.innerHTML = '<p><br></p>';
     const sync1Reload = watchDrafts(() => 'dag:acct:a', controller.signal);
@@ -255,6 +264,157 @@ describe('chat drafts', () => {
     editor.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
     await settle();
     expect((store['dag:acct:a:draft:chat-ime'] as Draft).text).toBe('第一段\n第二段中间位置你好');
+  });
+  it('claims the released new-chat draft once, including when the second tab inherits the first slot', async () => {
+    const legacy = { text: '升级前未发送', at: 80, writer: 'old' };
+    store['dag:acct:a:draft:new'] = legacy;
+    const first = (await handleDraft({ key: 'dag:acct:a:draft:new', op: 'read' }, 1)) as {
+      draft: Draft;
+      slot: string;
+    };
+    const duplicate = (await handleDraft(
+      { key: 'dag:acct:a:draft:new', op: 'read', hint: first.slot },
+      2,
+    )) as { draft?: Draft; slot: string };
+    expect(first.draft).toEqual(legacy);
+    expect(duplicate.draft).toBeUndefined();
+    expect(duplicate.slot).not.toBe(first.slot);
+    expect((store['dag:acct:a:draft:new'] as Draft).text).toBe('');
+  });
+
+  it.each(['before route', 'after route', 'before query'])(
+    'preserves the follow-up on reload when confirmation arrives %s',
+    async (order) => {
+      document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
+      const box = document.querySelector<HTMLElement>('.ql-editor')!;
+      let sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+      sync();
+      await settle();
+      const type = (text: string) => {
+        box.textContent = text;
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      type('first');
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      box.replaceChildren();
+      if (order !== 'before route') type('next unsent');
+      if (order === 'before query') {
+        history.pushState(null, '', '/app/thread');
+        sync();
+      }
+      const query = document.createElement('user-query');
+      query.textContent = 'first';
+      document.body.append(query);
+      if (order === 'before route') {
+        sync();
+        type('next unsent');
+      }
+      history.replaceState(null, '', '/app/thread');
+      sync();
+      await settle();
+      controller.abort();
+      box.replaceChildren();
+      controller = new AbortController();
+      sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+      sync();
+      await settle();
+      expect(composerText(box)).toBe('next unsent');
+      expect(store['dag:acct:a:unconfirmed-drafts']).toEqual([]);
+    },
+  );
+
+  it('keeps the pending submission accessible when a history row matches only its first letter', async () => {
+    const text = 'A long prompt with a different ending';
+    document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
+    const box = document.querySelector<HTMLElement>('.ql-editor')!;
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    sync();
+    await settle();
+    box.textContent = text;
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    box.textContent = 'follow-up';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    history.pushState(null, '', '/app/history');
+    box.replaceChildren();
+    const query = document.createElement('user-query');
+    query.textContent = 'A';
+    document.body.append(query);
+    sync();
+    await settle();
+    expect(store['dag:acct:a:unconfirmed-drafts']).toMatchObject([{ text }]);
+    const slot = sessionStorage.getItem('dag:draft-slot:dag:acct:a');
+    expect(store['dag:acct:a:draft:' + slot]).toMatchObject({ text: 'follow-up' });
+    expect(store['dag:acct:a:draft:history']).toBeUndefined();
+  });
+
+  it('leaves the submitted draft intact when the user opens an existing conversation with identical text', async () => {
+    document.body.innerHTML =
+      '<div class="ql-editor" contenteditable="true"></div><a href="/app/history">History</a>';
+    const box = document.querySelector<HTMLElement>('.ql-editor')!;
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    sync();
+    await settle();
+    box.textContent = 'same wording';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    history.pushState(null, '', '/app/history');
+    box.replaceChildren();
+    const query = document.createElement('user-query');
+    query.textContent = 'same wording';
+    document.body.append(query);
+    sync();
+    await settle();
+    const slot = sessionStorage.getItem('dag:draft-slot:dag:acct:a');
+    expect(store['dag:acct:a:draft:' + slot]).toMatchObject({ text: 'same wording' });
+    expect(store['dag:acct:a:unconfirmed-drafts']).toMatchObject([{ text: 'same wording' }]);
+  });
+
+  it('a selection change can neither overwrite a newer draft nor revive sent text', async () => {
+    history.replaceState(null, '', '/app/thread');
+    const key = 'dag:acct:a:draft:thread';
+    store[key] = { text: 'old', at: 10, writer: 'old-tab' };
+    document.body.innerHTML = '<div class="input-area"><textarea></textarea></div>';
+    const box = document.querySelector('textarea')!;
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    sync();
+    await settle();
+    box.focus();
+    store[key] = { text: 'new from other tab', at: 20, writer: 'other' };
+    box.setSelectionRange(1, 1);
+    document.dispatchEvent(new Event('selectionchange'));
+    window.dispatchEvent(new Event('pagehide'));
+    await settle();
+    expect(store[key]).toMatchObject({ text: 'new from other tab' });
+    box.value = 'send me';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    box.value = '';
+    document.dispatchEvent(new Event('selectionchange'));
+    const q = document.createElement('user-query');
+    q.textContent = 'send me';
+    document.body.append(q);
+    sync();
+    window.dispatchEvent(new Event('pagehide'));
+    await settle();
+    expect(store[key]).toMatchObject({ text: '' });
+  });
+
+  it('resumes a pending restore after cancelling an empty IME composition', async () => {
+    history.replaceState(null, '', '/app/thread');
+    const key = 'dag:acct:a:draft:thread';
+    store[key] = { text: '之前的正文', at: 10, writer: 'prev' };
+    document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
+    const box = document.querySelector<HTMLElement>('.ql-editor')!;
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    sync();
+    box.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    await settle();
+    box.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    box.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    await settle();
+    expect(composerText(box)).toBe('之前的正文');
+    expect(store[key]).toMatchObject({ text: '之前的正文', at: 10 });
   });
   it('prunes expired cleared new-chat tombstones and bounds active per-tab new drafts', async () => {
     const now = 10_000_000_000;
