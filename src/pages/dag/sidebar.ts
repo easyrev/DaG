@@ -624,6 +624,7 @@ export function createSidebar(
     s.el.remove();
   });
   return {
+    render,
     sync() {
       const nav = document.querySelector(sideSelector);
       const container = nav?.querySelector('side-navigation-content') ?? nav;

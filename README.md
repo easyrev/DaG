@@ -4,7 +4,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-DaG is a Chrome extension for reading and organizing Gemini chats. Group chats into folders in the Gemini sidebar, jump between questions in long conversations, and export selected messages. The extension follows Chrome’s interface language and supports English and Simplified Chinese. Other languages use English.
+DaG is a Chrome extension for reading and organizing Gemini chats. Group chats into folders in the Gemini sidebar, jump between questions in long conversations, and export selected messages. Select **English** or **简体中文** at the top of the toolbar popup. **Auto** is the default and uses English for other browser languages.
 
 ## Install from source
 

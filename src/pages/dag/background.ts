@@ -1,3 +1,4 @@
+import { watchLanguage } from './language-setting';
 import { uiText } from './locale';
 import { connectOpenTabs, connectTab } from './connect';
 import { refreshUsage } from './manual-usage';
@@ -7,6 +8,7 @@ import { handleDraft, type DraftOperation } from './draft-operations';
 import { putPacket, removePacket } from './packets';
 import { renderAnswer } from './offscreen';
 import type { ExportMessage, Packet } from './extract';
+const languageReady = watchLanguage();
 interface Pending {
   folder: string;
   scope: string;
@@ -15,6 +17,7 @@ interface Pending {
   created: number;
 }
 async function handle(msg: Record<string, unknown>, sender: chrome.runtime.MessageSender) {
+  await languageReady;
   if (
     msg.kind === 'connect' &&
     sender.id === chrome.runtime.id &&

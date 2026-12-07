@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-hydrating>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -7,18 +7,110 @@
     <link rel="stylesheet" href="./popup.css" />
   </head>
   <body>
-    <header>
-      <h1>DaG</h1>
-      <span id="version">Gemini</span>
+    <header class="head">
+      <div class="brand">
+        <span class="mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none">
+            <rect
+              x="3"
+              y="3"
+              width="18"
+              height="18"
+              rx="5.5"
+              stroke="currentColor"
+              stroke-width="1.8"
+            />
+            <path
+              d="M8 9h8M8 12.5h5.5M8 16h3.5"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+            />
+            <circle cx="16" cy="15.5" r="1.5" fill="currentColor" />
+          </svg>
+        </span>
+        <h1>DaG</h1>
+        <small id="version"></small>
+      </div>
+      <fieldset class="language-choice" aria-label="Language" data-zh-aria-label="语言">
+        <label
+          ><input type="radio" name="language" value="auto" /><span
+            title="Follow Chrome’s language"
+            data-zh-title="跟随 Chrome 的界面语言"
+            data-zh="自动"
+            >Auto</span
+          ></label
+        >
+        <label
+          ><input type="radio" name="language" value="en" /><span lang="en">English</span></label
+        >
+        <label
+          ><input type="radio" name="language" value="zh-CN" /><span lang="zh-CN"
+            >简体中文</span
+          ></label
+        >
+      </fieldset>
     </header>
-    <main>
-      <div id="reading"></div>
-      <section id="options"></section>
-      <section class="commands">
-        <button data-action="move" data-zh="归档当前对话">Move current chat</button
-        ><button data-action="export" data-zh="导出内容">Export content</button
-        ><button data-action="remember" data-zh="记住当前模型">Remember model</button
-        ><button data-action="forget" data-zh="清除常用模型">Forget model</button>
+    <main class="stack">
+      <section class="card" aria-labelledby="reading-heading">
+        <div class="card-head">
+          <h2 id="reading-heading" data-zh="阅读排版">Reading settings</h2>
+          <button
+            type="button"
+            id="reset-reading"
+            class="ghost-btn"
+            title="Restore default reading settings"
+            data-zh-title="恢复默认排版"
+            data-zh="恢复默认"
+          >
+            Reset
+          </button>
+        </div>
+        <div id="reading" class="sliders"></div>
+      </section>
+      <section class="card" aria-labelledby="options-heading">
+        <div class="card-head">
+          <h2 id="options-heading" data-zh="显示与提醒">Display and notifications</h2>
+        </div>
+        <div id="options" class="toggles"></div>
+      </section>
+      <section class="commands" aria-label="Quick actions" data-zh-aria-label="快捷操作">
+        <button type="button" data-action="move">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4.2l2 2h6.8A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"
+            />
+          </svg>
+          <span data-zh="加入文件夹">Add to folder</span>
+        </button>
+        <button type="button" data-action="export">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M12 15V4m-4.5 4.5L12 4l4.5 4.5M4 15.5v2A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5v-2"
+            />
+          </svg>
+          <span data-zh="导出内容">Export content</span>
+        </button>
+        <button type="button" data-action="remember">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3.5l2.1 5.4 5.4 2.1-5.4 2.1-2.1 5.4-2.1-5.4-5.4-2.1 5.4-2.1z" />
+          </svg>
+          <span data-zh="记住当前模型">Remember model</span>
+        </button>
+        <button type="button" data-action="forget">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 4v4.5H8" />
+          </svg>
+          <span data-zh="清除常用模型">Forget model</span>
+        </button>
+        <button type="button" data-action="batch" class="cmd-wide cmd-danger">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M4 7h16M9.5 7V5a1.5 1.5 0 0 1 1.5-1.5h2A1.5 1.5 0 0 1 14.5 5v2M6.5 7l1 12a2 2 0 0 0 2 1.8h5a2 2 0 0 0 2-1.8l1-12"
+            />
+          </svg>
+          <span data-zh="批量删除对话">Delete multiple chats</span>
+        </button>
       </section>
       <output id="status" role="status"></output>
     </main>

@@ -1,4 +1,5 @@
-import { uiText } from './locale';
+import { languageKey } from './language-setting';
+import { setLanguagePreference, uiLanguage, uiText } from './locale';
 import './width.css';
 import './site.css';
 import { accountEmail, isolationKey, scopes, type Profiles } from './account';
@@ -55,7 +56,10 @@ const sidebar = createSidebar(
   ],
   signal,
 );
-const outline = directory(personal, () => run(openExport), signal);
+let outlineLifetime = new AbortController();
+const mountOutline = () =>
+  directory(personal, () => run(openExport), AbortSignal.any([signal, outlineLifetime.signal]));
+let outline = mountOutline();
 const tools = messageTools(personal, signal);
 let diagram: typeof import('./diagrams') | undefined,
   loading = false,
@@ -177,9 +181,26 @@ matchMedia('(prefers-color-scheme:dark)').addEventListener('change', syncTheme, 
 window.addEventListener('popstate', schedule, { signal });
 window.addEventListener('pageshow', schedule, { signal });
 window.navigation?.addEventListener('currententrychange', schedule, { signal });
+function applyLanguage(value: unknown) {
+  const previous = uiLanguage();
+  setLanguagePreference(value);
+  if (previous === uiLanguage()) return;
+  sidebar.render();
+  usage.render();
+  inline?.el.remove();
+  inline = undefined;
+  diagram?.stopDiagrams();
+  outlineLifetime.abort();
+  outlineLifetime = new AbortController();
+  outline = mountOutline();
+}
 const settingsChanged = new Set<string>();
 const changed = (c: Record<string, chrome.storage.StorageChange>, area: string) => {
   if (area === 'local') {
+    if (c[languageKey]) {
+      settingsChanged.add(languageKey);
+      applyLanguage(c[languageKey].newValue);
+    }
     for (const k of Object.keys(flags) as (keyof typeof flags)[])
       if (c[k]) {
         settingsChanged.add(k);
@@ -201,12 +222,13 @@ const changed = (c: Record<string, chrome.storage.StorageChange>, area: string) 
 };
 chrome.storage.onChanged.addListener(changed);
 void Promise.all([
-  chrome.storage.local.get([...Object.keys(flags), 'gvAccountProfileMap']),
+  chrome.storage.local.get([...Object.keys(flags), 'gvAccountProfileMap', languageKey]),
   chrome.storage.sync.get([isolationKey, 'gvAccountIsolationEnabled']),
 ]).then(([v, o]) => {
   if (signal.aborted) return;
   if (!settingsChanged.has('separate'))
     separate = (o[isolationKey] ?? o.gvAccountIsolationEnabled) === true;
+  if (!settingsChanged.has(languageKey)) applyLanguage(v[languageKey]);
   if (!settingsChanged.has('map')) map = v.gvAccountProfileMap ?? {};
   for (const k of Object.keys(flags) as (keyof typeof flags)[])
     if (!settingsChanged.has(k)) flags[k] = v[k] ?? flags[k];

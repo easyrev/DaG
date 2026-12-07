@@ -1,9 +1,8 @@
+import { setLanguagePreference } from './locale';
 import { localizePage } from './localize-page';
 import type { ExportMessage } from './extract';
 import { paper } from './paper';
 import { raster } from './raster';
-
-localizePage();
 
 async function encode(message: ExportMessage) {
   const el = paper(document, '', [message]);
@@ -23,6 +22,8 @@ async function encode(message: ExportMessage) {
 }
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.target !== 'dag-image' || sender.id !== chrome.runtime.id || sender.tab) return;
+  setLanguagePreference(msg.language);
+  localizePage();
   void encode(msg.message).then(
     (bytes) => reply({ bytes }),
     (e) => reply({ error: String(e) }),

@@ -1,6 +1,8 @@
 import { uiText } from './locale';
 import css from './ui.css?inline';
 const paths = {
+  refresh: 'M20 12a8 8 0 1 1-2.35-5.65M20 4.5v4.5h-4.5',
+  external: 'M14 5h5v5M10 14l9-9M18 13v5H5V7h6',
   folder: 'M3 7V5h6l2 2h10v12H3z',
   plus: 'M12 5v14M5 12h14',
   more: 'M5 12h.1m6.9 0h.1m6.9 0h.1',

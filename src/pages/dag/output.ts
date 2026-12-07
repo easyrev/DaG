@@ -1,14 +1,15 @@
+import { watchLanguage } from './language-setting';
 import { localizePage } from './localize-page';
 import { uiText } from './locale';
 import { getPacket } from './packets';
 import { paper } from './paper';
 import { saveFile } from './ui';
 
-localizePage();
-
 const b = document.querySelector('button')!,
   status = document.querySelector('[role="status"]')!;
 async function main() {
+  await watchLanguage();
+  localizePage();
   const packet = await getPacket(location.hash.slice(1));
   if (!packet)
     throw new Error(

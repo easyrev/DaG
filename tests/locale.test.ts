@@ -6,9 +6,9 @@ import popup from '../src/pages/dag/index.html?raw';
 afterEach(() => vi.unstubAllGlobals());
 
 it.each([
-  ['en-US', 'en', 'Move current chat', 'Export content', 'Copy'],
-  ['zh-TW', 'zh-CN', '归档当前对话', '导出内容', '复制'],
-  ['fr', 'en', 'Move current chat', 'Export content', 'Copy'],
+  ['en-US', 'en', 'Reading settings', 'Quick actions', 'Copy'],
+  ['zh-TW', 'zh-CN', '阅读排版', '快捷操作', '复制'],
+  ['fr', 'en', 'Reading settings', 'Quick actions', 'Copy'],
 ])(
   'uses the Chrome UI language %s for popup labels and actions',
   (browser, lang, heading, actions, copy) => {
@@ -19,8 +19,8 @@ it.each([
     ).documentElement.innerHTML;
     localizePage();
     expect(document.documentElement.lang).toBe(lang);
-    expect(document.querySelector('[data-action="move"]')?.textContent).toBe(heading);
-    expect(document.querySelector('[data-action="export"]')?.textContent).toBe(actions);
+    expect(document.querySelector('#reading-heading')?.textContent).toBe(heading);
+    expect(document.querySelector('.commands')?.getAttribute('aria-label')).toBe(actions);
     expect(uiText('Copy', '复制')).toBe(copy);
   },
 );

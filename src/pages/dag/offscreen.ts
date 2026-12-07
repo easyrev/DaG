@@ -1,4 +1,4 @@
-import { uiText } from './locale';
+import { uiLanguage, uiText } from './locale';
 import type { ExportMessage } from './extract';
 export async function renderAnswer(message: ExportMessage) {
   // One offscreen document per extension profile. Queue simultaneous clipboard gestures from separate tabs.
@@ -18,7 +18,11 @@ export async function renderAnswer(message: ExportMessage) {
         ),
       });
     try {
-      const reply = await chrome.runtime.sendMessage({ target: 'dag-image', message });
+      const reply = await chrome.runtime.sendMessage({
+        target: 'dag-image',
+        message,
+        language: uiLanguage(),
+      });
       if (!reply?.bytes)
         throw new Error(reply?.error || uiText('Image rendering did not finish', '图片渲染未完成'));
       return reply.bytes as string;
