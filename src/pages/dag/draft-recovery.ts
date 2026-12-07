@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import { request } from './bridge';
 import { recoveryKey, type Draft } from './draft-store';
 import { button, dialog, node, notice } from './ui';
@@ -14,9 +15,10 @@ export function draftRecovery(account: () => string | null, signal: AbortSignal)
     const key = recoveryKey(owner);
     const rows = ((await chrome.storage.local.get(key))[key] ?? []) as Draft[];
     if (signal.aborted || account() !== owner) return;
-    if (!rows.length) return notice('没有待确认的消息');
+    if (!rows.length)
+      return notice(uiText('No messages awaiting confirmation', '没有待确认的消息'));
     visible?.close();
-    const view = dialog('待确认的消息');
+    const view = dialog(uiText('Messages awaiting confirmation', '待确认的消息'));
     visible = { owner, close: view.close };
     view.box.addEventListener(
       'close',
@@ -29,10 +31,10 @@ export function draftRecovery(account: () => string | null, signal: AbortSignal)
       const row = node('div');
       row.append(
         node('p', '', draft.text),
-        button('复制', async () => {
+        button(uiText('Copy', '复制'), async () => {
           if (account() === owner) await navigator.clipboard.writeText(draft.text);
         }),
-        button('移除副本', async () => {
+        button(uiText('Remove copy', '移除副本'), async () => {
           if (account() !== owner) return;
           await request('draft', { op: 'forget', key: owner + ':draft:new', expected: draft });
           row.remove();

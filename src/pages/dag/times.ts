@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import { request } from './bridge';
 import {
   composerText,
@@ -85,12 +86,12 @@ export function messageTools(account: () => string | null, signal: AbortSignal) 
           t.time ?? (historyTime ? new Date(historyTime).toISOString() : localTimes.get(t.id));
         if (!at) continue;
         const source = t.time
-          ? 'Gemini 消息时间'
+          ? uiText('Gemini message time', 'Gemini 消息时间')
           : historyTime
-            ? 'Gemini 轮次创建时间'
+            ? uiText('Turn created in Gemini', 'Gemini 轮次创建时间')
             : t.role === 'user'
-              ? '本机记录的发送时间'
-              : '本机记录的回答完成时间';
+              ? uiText('Send time recorded on this device', '本机记录的发送时间')
+              : uiText('Response completion recorded on this device', '本机记录的回答完成时间');
         keep.add(t.el);
         let label = labels.get(t.el);
         if (!label) {

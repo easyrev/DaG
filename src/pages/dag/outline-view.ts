@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import css from './outline.css?inline';
 import { button, node, surface } from './ui';
 
@@ -23,21 +24,21 @@ export function outlineView(
     preview = node('div', 'preview'),
     previewText = node('span'),
     search = node('input'),
-    title = node('h2', '', '提问目录');
-  nav.setAttribute('aria-label', '提问导航');
+    title = node('h2', '', uiText('Question outline', '提问目录'));
+  nav.setAttribute('aria-label', uiText('Question navigation', '提问导航'));
   panel.id = 'dag-question-list';
-  panel.setAttribute('aria-label', '提问目录');
+  panel.setAttribute('aria-label', uiText('Question outline', '提问目录'));
   panel.hidden = true;
   preview.id = 'dag-question-preview';
   preview.append(previewText);
   preview.setAttribute('role', 'tooltip');
   preview.hidden = true;
   search.type = 'search';
-  search.placeholder = '查找提问';
-  search.setAttribute('aria-label', '查找提问');
+  search.placeholder = uiText('Search questions', '查找提问');
+  search.setAttribute('aria-label', uiText('Search questions', '查找提问'));
   const empty = node('p', 'minor');
   const toggle = button(
-    '提问目录',
+    uiText('Question outline', '提问目录'),
     () => {
       setOpen(!!panel.hidden);
       saveOpen(!panel.hidden);
@@ -51,7 +52,7 @@ export function outlineView(
     active = '',
     hovering = '';
   const filter = button(
-    '仅看星标',
+    uiText('Starred only', '仅看星标'),
     () => {
       onlyStars = !onlyStars;
       applyFilter();
@@ -59,7 +60,11 @@ export function outlineView(
     { icon: 'star', small: true },
   );
   const bar = node('div', 'bar');
-  bar.append(title, filter, button('导出对话', openExport, { icon: 'export', small: true }));
+  bar.append(
+    title,
+    filter,
+    button(uiText('Export chat', '导出对话'), openExport, { icon: 'export', small: true }),
+  );
   panel.append(bar, search, rows, empty);
   nav.append(toggle, rail, preview, panel);
   s.root.append(nav);
@@ -96,7 +101,9 @@ export function outlineView(
     }
     filter.setAttribute('aria-pressed', String(onlyStars));
     empty.hidden = visible > 0;
-    empty.textContent = query ? '没有匹配的提问' : '还没有星标提问';
+    empty.textContent = query
+      ? uiText('No matching questions', '没有匹配的提问')
+      : uiText('No starred questions yet', '还没有星标提问');
   }
   function hidePreview() {
     const item = views.get(hovering);
@@ -117,15 +124,19 @@ export function outlineView(
   }
   const views = new Map<string, ReturnType<typeof create>>();
   function create(id: string) {
-    const mark = button('提问', () => go(id), { cls: 'marker' }),
+    const mark = button(uiText('Question', '提问'), () => go(id), { cls: 'marker' }),
       row = node('div', 'question');
     mark.replaceChildren(node('span', 'tick'));
     mark.dataset.id = id;
     const index = node('span', 'index'),
       text = node('span', 'excerpt');
-    const jump = button('跳到提问', () => go(id), { cls: 'jump' });
+    const jump = button(uiText('Jump to question', '跳到提问'), () => go(id), { cls: 'jump' });
     jump.replaceChildren(index, text);
-    const fav = button('添加星标', () => star(id), { icon: 'star', small: true, cls: 'favorite' });
+    const fav = button(uiText('Star question', '添加星标'), () => star(id), {
+      icon: 'star',
+      small: true,
+      cls: 'favorite',
+    });
     row.append(jump, fav);
     mark.addEventListener('pointerenter', () => showPreview(id));
     mark.addEventListener('pointerleave', () => {
@@ -176,7 +187,9 @@ export function outlineView(
       const saved = stars.has(entry.id);
       item.mark.toggleAttribute('data-starred', saved);
       item.fav.setAttribute('aria-pressed', String(saved));
-      item.fav.title = saved ? '取消星标' : '添加星标';
+      item.fav.title = saved
+        ? uiText('Unstar question', '取消星标')
+        : uiText('Star question', '添加星标');
       item.fav.setAttribute('aria-label', item.fav.title + ' · ' + (i + 1));
       item.mark.tabIndex = entry.id === active || (!ids.has(active) && i === 0) ? 0 : -1;
     }

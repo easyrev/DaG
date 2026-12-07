@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import { request } from './bridge';
 import { canvasRoot, extract, markdownDoc, message, reportRoot, type Packet } from './extract';
 import { currentRef, questionText, turns, type Turn } from './gemini';
@@ -22,22 +23,24 @@ export function exportDialog(route: string) {
     report = reportRoot(),
     canvas = canvasRoot();
   const title =
-    currentRef(route)?.title || document.title.replace(/\s*[-–]\s*Gemini$/, '') || 'Gemini 对话';
-  const d = dialog('导出'),
+    currentRef(route)?.title ||
+    document.title.replace(/\s*[-–]\s*Gemini$/, '') ||
+    uiText('Gemini chat', 'Gemini 对话');
+  const d = dialog(uiText('Export', '导出')),
     list = node('div', 'list'),
     choices = node('div', 'bar');
   const picks = new Set(all.map((t) => t.id)),
     inputs: HTMLInputElement[] = [];
   const count = node('span', 'minor');
   const copy = button(
-    '复制为图片',
+    uiText('Copy as image', '复制为图片'),
     async () => {
       const selected = selectedAnswer();
       if (!selected || !selected.el.isConnected || location.pathname !== path)
-        throw new Error('请重新选择一条回答');
+        throw new Error(uiText('Select a single response again', '请重新选择一条回答'));
       await copyImage(selected);
       d.close();
-      notice('回答图片已复制');
+      notice(uiText('Response image copied', '回答图片已复制'));
     },
     { icon: 'image' },
   );
@@ -48,12 +51,15 @@ export function exportDialog(route: string) {
   }
   function tally() {
     copy.hidden = !selectedAnswer();
-    count.textContent = '已选 ' + picks.size + ' / ' + all.length + ' 条已加载消息';
+    count.textContent = uiText(
+      `Selected: ${picks.size} / ${all.length} loaded messages`,
+      `已选 ${picks.size} / ${all.length} 条已加载消息`,
+    );
   }
   if (all.length) {
     choices.append(
       count,
-      button('全选 / 清空', () => {
+      button(uiText('Select all / Clear', '全选 / 清空'), () => {
         const check = picks.size !== all.length;
         inputs.forEach((cb, i) => {
           cb.checked = check;
@@ -78,7 +84,7 @@ export function exportDialog(route: string) {
     const preview = t.role === 'user' ? questionText(t.el) : (t.body.textContent ?? '').trim();
     row.append(
       cb,
-      node('span', 'minor', t.role === 'user' ? '你' : 'Gemini'),
+      node('span', 'minor', t.role === 'user' ? uiText('You', '你') : 'Gemini'),
       node('span', 'truncate', preview.slice(0, 90)),
     );
     list.append(row);
@@ -88,11 +94,11 @@ export function exportDialog(route: string) {
   if (all.length) {
     const row = node('div', 'choices');
     const fmt = node('select');
-    fmt.setAttribute('aria-label', '导出格式');
+    fmt.setAttribute('aria-label', uiText('Export format', '导出格式'));
     for (const [v, label] of [
       ['md', 'Markdown'],
       ['pdf', 'PDF'],
-      ['png', 'PNG 长图'],
+      ['png', uiText('Full-length PNG', 'PNG 长图')],
       ['json', 'JSON'],
     ]) {
       const opt = node('option', '', label);
@@ -100,13 +106,22 @@ export function exportDialog(route: string) {
       fmt.append(opt);
     }
     const go = button(
-      '导出所选消息',
+      uiText('Export selected messages', '导出所选消息'),
       async () => {
-        if (path !== location.pathname) throw new Error('对话已切换，请重新选择消息');
-        if (!picks.size) throw new Error('请至少选择一条消息');
+        if (path !== location.pathname)
+          throw new Error(
+            uiText('The chat changed. Select the messages again.', '对话已切换，请重新选择消息'),
+          );
+        if (!picks.size)
+          throw new Error(uiText('Select at least one message', '请至少选择一条消息'));
         const chosen = all.filter((t) => picks.has(t.id));
         if (chosen.some((t) => !t.el.isConnected))
-          throw new Error('部分消息已重新加载，请重新打开导出面板');
+          throw new Error(
+            uiText(
+              'Some messages reloaded. Reopen the export panel.',
+              '部分消息已重新加载，请重新打开导出面板',
+            ),
+          );
         go.disabled = true;
         try {
           const msgs = chosen.map(message);
@@ -148,19 +163,28 @@ export function exportDialog(route: string) {
   if (report) {
     const title = report.querySelector('h1,h2')?.textContent?.trim() || 'Deep Research';
     for (const [mode, label] of [
-      ['clean', '导出干净版报告'],
-      ['sources', '导出报告与来源'],
+      ['clean', uiText('Export report without sources', '导出干净版报告')],
+      ['sources', uiText('Export report with sources', '导出报告与来源')],
     ] as const)
       d.body.append(
         button(
           label,
           () => {
             if (!report.isConnected || path !== location.pathname)
-              throw new Error('请重新打开报告');
+              throw new Error(uiText('Reopen the report', '请重新打开报告'));
             const result = extract(report, mode);
-            textFile(title + (mode === 'clean' ? '' : '（附来源）'), result.markdown + '\n');
+            textFile(
+              title + (mode === 'clean' ? '' : uiText(' (with sources)', '（附来源）')),
+              result.markdown + '\n',
+            );
             d.close();
-            if (mode === 'sources' && !result.sources) notice('本页没有公开可读取的来源链接');
+            if (mode === 'sources' && !result.sources)
+              notice(
+                uiText(
+                  'No source links are available on this page',
+                  '本页没有公开可读取的来源链接',
+                ),
+              );
           },
           { icon: 'export', cls: mode === 'clean' ? 'primary' : '' },
         ),
@@ -168,15 +192,26 @@ export function exportDialog(route: string) {
   }
   if (canvas)
     d.body.append(
-      button('复制 Canvas 文档为 Markdown', async () => {
-        if (!canvas.isConnected) throw new Error('请重新打开 Canvas 文档');
-        await navigator.clipboard.writeText(extract(canvas).markdown);
-        d.close();
-        notice('已复制 Canvas 文档');
-      }),
+      button(
+        uiText('Copy Canvas document as Markdown', '复制 Canvas 文档为 Markdown'),
+        async () => {
+          if (!canvas.isConnected)
+            throw new Error(uiText('Reopen the Canvas document', '请重新打开 Canvas 文档'));
+          await navigator.clipboard.writeText(extract(canvas).markdown);
+          d.close();
+          notice(uiText('Canvas document copied', '已复制 Canvas 文档'));
+        },
+      ),
     );
   if (!all.length && !canvas && !report)
     d.body.append(
-      node('p', 'minor', '打开 Gemini 对话、Canvas 文档或 Deep Research 报告后即可导出。'),
+      node(
+        'p',
+        'minor',
+        uiText(
+          'Open a Gemini chat, Canvas document, or Deep Research report to export it.',
+          '打开 Gemini 对话、Canvas 文档或 Deep Research 报告后即可导出。',
+        ),
+      ),
     );
 }

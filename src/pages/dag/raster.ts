@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import html2canvas from 'html2canvas';
 import { PngRows } from './png';
 
@@ -9,8 +10,10 @@ class WorkerEncoder {
       this.error = new Error(message);
       this.rejectActive?.(this.error);
     };
-    worker.onerror = (e) => fail(e.message || '图片编码线程未启动');
-    worker.onmessageerror = () => fail('图片编码线程返回的数据无法读取');
+    worker.onerror = (e) =>
+      fail(e.message || uiText('Image encoder did not start', '图片编码线程未启动'));
+    worker.onmessageerror = () =>
+      fail(uiText('Could not read the image encoder response', '图片编码线程返回的数据无法读取'));
   }
   send(data: Record<string, unknown>, transfer: Transferable[] = []): Promise<{ blob?: Blob }> {
     if (this.error) return Promise.reject(this.error);
@@ -24,7 +27,10 @@ class WorkerEncoder {
         reject(reason);
       };
       const timer = window.setTimeout(
-        () => this.rejectActive?.(new Error('图片编码线程未响应')),
+        () =>
+          this.rejectActive?.(
+            new Error(uiText('Image encoder did not respond', '图片编码线程未响应')),
+          ),
         30000,
       );
       this.worker.onmessage = (e) => {
@@ -49,7 +55,8 @@ export async function raster(el: HTMLElement, worker?: Worker, progress?: Progre
   const box = el.getBoundingClientRect(),
     width = Math.ceil(box.width),
     height = Math.ceil(box.height);
-  if (!width || !height) throw new Error('导出页面尚未完成排版');
+  if (!width || !height)
+    throw new Error(uiText('The export page layout is not ready yet', '导出页面尚未完成排版'));
   const stream = remote ? null : new PngRows(width, height);
   for (let y = 0; y < height; y += 1536) {
     const rows = Math.min(1536, height - y);

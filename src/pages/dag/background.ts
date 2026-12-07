@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import { connectOpenTabs, connectTab } from './connect';
 import { refreshUsage } from './manual-usage';
 import { transactBucket } from './buckets';
@@ -29,7 +30,7 @@ async function handle(msg: Record<string, unknown>, sender: chrome.runtime.Messa
     !sender.url ||
     new URL(sender.url).origin !== 'https://gemini.google.com'
   )
-    throw new Error('无效的操作来源');
+    throw new Error(uiText('Invalid request source', '无效的操作来源'));
   const key = String(msg.key ?? '');
   const tabKey = 'dagPending:' + sender.tab.id;
   switch (msg.kind) {
@@ -52,7 +53,7 @@ async function handle(msg: Record<string, unknown>, sender: chrome.runtime.Messa
         !new RegExp('^dag(?::acct:[a-z0-9]+|:public):' + kind + ':').test(key) ||
         typeof msg.id !== 'string'
       )
-        throw Error('无效的消息标识');
+        throw Error(uiText('Invalid message ID', '无效的消息标识'));
       const id = msg.id;
       return navigator.locks.request(key, async () => {
         const current = (await chrome.storage.local.get(key))[key];
@@ -102,14 +103,14 @@ async function handle(msg: Record<string, unknown>, sender: chrome.runtime.Messa
       bindNotificationClick();
       await chrome.notifications.create('dag-answer:' + sender.tab.id, {
         type: 'basic',
-        title: 'Gemini 已完成回答',
-        message: '点击返回这段对话',
+        title: uiText('Gemini finished responding', 'Gemini 已完成回答'),
+        message: uiText('Click to return to this chat', '点击返回这段对话'),
         iconUrl: chrome.runtime.getURL('icon-128.png'),
       });
       return true;
     }
     default:
-      throw new Error('未知操作');
+      throw new Error(uiText('Unknown action', '未知操作'));
   }
 }
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {

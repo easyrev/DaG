@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import { PngRows } from './png';
 let encoder: PngRows | undefined;
 self.onmessage = (
@@ -12,7 +13,7 @@ self.onmessage = (
   try {
     const m = e.data;
     if (m.done) {
-      if (!encoder) throw Error('图片尚未生成');
+      if (!encoder) throw Error(uiText('Image has not been generated yet', '图片尚未生成'));
       self.postMessage({ blob: encoder.finish() });
       encoder = undefined;
       return;

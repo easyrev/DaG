@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import { Zlib } from 'fflate';
 const signature = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10);
 const crcTable = Uint32Array.from({ length: 256 }, (_, i) => {
@@ -32,7 +33,7 @@ export class PngRows {
       height < 1 ||
       height > 0x7fffffff
     )
-      throw new Error('图片尺寸无效');
+      throw new Error(uiText('Invalid image dimensions', '图片尺寸无效'));
     const header = new Uint8Array(13),
       d = new DataView(header.buffer);
     d.setUint32(0, width);
@@ -47,7 +48,7 @@ export class PngRows {
   add(pixels: Uint8ClampedArray, rows: number) {
     const stride = this.width * 4;
     if (rows < 1 || pixels.length !== rows * stride || this.rows + rows > this.height)
-      throw new Error('图片分块尺寸错误');
+      throw new Error(uiText('Invalid image tile dimensions', '图片分块尺寸错误'));
     const data = new Uint8Array(rows * (stride + 1));
     for (let i = 0; i < rows; i++)
       data.set(pixels.subarray(i * stride, (i + 1) * stride), i * (stride + 1) + 1);
@@ -55,7 +56,8 @@ export class PngRows {
     this.z.push(data, this.rows === this.height);
   }
   finish() {
-    if (this.rows !== this.height) throw new Error('长图未完整生成');
+    if (this.rows !== this.height)
+      throw new Error(uiText('The image is incomplete', '长图未完整生成'));
     return new Blob([...this.pieces, chunk('IEND', new Uint8Array())], { type: 'image/png' });
   }
 }

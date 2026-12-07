@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import { button, node, surface } from './ui';
 const owners = new Map<Element, { source: string; ui: HTMLElement }>();
 export function locateDiagrams() {
@@ -56,11 +57,13 @@ export function locateDiagrams() {
           view = node('div');
         view.append(frag);
         let raw = false;
-        const toggle = button('查看源码', () => {
+        const toggle = button(uiText('View source', '查看源码'), () => {
           raw = !raw;
           block.toggleAttribute('data-dag-source-hidden', !raw);
           view.hidden = raw;
-          toggle.textContent = raw ? '查看图表' : '查看源码';
+          toggle.textContent = raw
+            ? uiText('View diagram', '查看图表')
+            : uiText('View source', '查看源码');
           toggle.setAttribute('aria-label', toggle.textContent);
         });
         panel.append(toggle, view);

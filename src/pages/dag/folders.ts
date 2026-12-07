@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import type { FolderData, ConversationReference, Folder } from './folder-types';
 import { conversationKeys, isSameConversation } from './identity';
 import { cutFolderCycles, findCycleRoots } from './tree';
@@ -22,16 +23,16 @@ function ownId(value: unknown): value is string {
 export function decodeFolders(input: unknown): FolderData {
   const data = typeof input === 'string' ? JSON.parse(input) : input;
   if (!record(data) || !Array.isArray(data.folders) || !record(data.folderContents))
-    throw new Error('文件夹数据格式错误');
+    throw new Error(uiText('Invalid folder data format', '文件夹数据格式错误'));
   const ids = new Set<string>();
   for (const f of data.folders) {
     if (!record(f) || !ownId(f.id) || typeof f.name !== 'string' || ids.has(f.id))
-      throw new Error('文件夹名称或标识无效');
+      throw new Error(uiText('Invalid folder name or ID', '文件夹名称或标识无效'));
     ids.add(f.id);
   }
   const buckets: Record<string, ConversationReference[]> = {};
   for (const [id, value] of Object.entries(data.folderContents)) {
-    if (!ownId(id)) throw new Error('无效的文件夹标识');
+    if (!ownId(id)) throw new Error(uiText('Invalid folder ID', '无效的文件夹标识'));
     if (!value && ids.has(id)) {
       buckets[id] = [];
       continue;
@@ -40,7 +41,7 @@ export function decodeFolders(input: unknown): FolderData {
       !Array.isArray(value) ||
       !value.every((c) => record(c) && typeof c.conversationId === 'string' && !!c.conversationId)
     )
-      throw new Error('对话数据格式错误');
+      throw new Error(uiText('Invalid chat data format', '对话数据格式错误'));
     buckets[id] = value;
   }
   return { ...data, folders: data.folders, folderContents: buckets };
@@ -50,11 +51,12 @@ export function exchange(data: FolderData) {
 }
 export function importFolders(input: unknown): FolderData {
   if (!record(input) || input.format !== format || (input.platform && input.platform !== 'gemini'))
-    throw new Error('请选择 Gemini 文件夹备份');
+    throw new Error(uiText('Select a Gemini folder backup', '请选择 Gemini 文件夹备份'));
   if (input.version !== undefined) {
     const match =
       typeof input.version === 'string' && /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(input.version);
-    if (!match || (+match[1] === 0 && +match[2] < 7)) throw new Error('不支持这个文件夹格式版本');
+    if (!match || (+match[1] === 0 && +match[2] < 7))
+      throw new Error(uiText('Unsupported folder format version', '不支持这个文件夹格式版本'));
   }
   const data = decodeFolders(input.data);
   return { ...data, folders: cutFolderCycles(data.folders) };
@@ -77,17 +79,23 @@ export function applyFolderChange(
   const data = structuredClone(previous);
   const find = (id: string) => {
     const f = data.folders.find((f) => f.id === id);
-    if (!f) throw new Error('文件夹已移动或删除，请重新选择');
+    if (!f)
+      throw new Error(
+        uiText(
+          'This folder was moved or deleted. Select a folder again.',
+          '文件夹已移动或删除，请重新选择',
+        ),
+      );
     return f;
   };
   const name = (value: string) => {
-    if (!value.trim()) throw new Error('请输入文件夹名称');
+    if (!value.trim()) throw new Error(uiText('Enter a folder name', '请输入文件夹名称'));
     return value.trim();
   };
   switch (change.type) {
     case 'create':
       if (change.parent) find(change.parent);
-      if (!ownId(change.id)) throw new Error('无效的文件夹标识');
+      if (!ownId(change.id)) throw new Error(uiText('Invalid folder ID', '无效的文件夹标识'));
       if (!data.folders.some((f) => f.id === change.id)) {
         data.folders.push({
           id: change.id,
@@ -110,7 +118,13 @@ export function applyFolderChange(
       const source = find(change.id);
       const target = find(change.target);
       if (source === target) break;
-      if (!sameSortGroup(source, target)) throw new Error('只能在同一级别和置顶分组内排序');
+      if (!sameSortGroup(source, target))
+        throw new Error(
+          uiText(
+            'Only folders at the same level with the same pinned status can be reordered',
+            '只能在同一级别和置顶分组内排序',
+          ),
+        );
       const siblings = data.folders
         .filter((f) => f !== source && sameSortGroup(f, target))
         .sort(compareFolders);
@@ -149,7 +163,9 @@ export function applyFolderChange(
           ...change.ref,
           ...prior,
           url: change.ref.url || prior?.url || '',
-          title: prior?.customTitle ? prior.title : change.ref.title || prior?.title || '对话',
+          title: prior?.customTitle
+            ? prior.title
+            : change.ref.title || prior?.title || uiText('Chat', '对话'),
         });
       break;
     }

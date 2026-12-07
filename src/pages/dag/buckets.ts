@@ -1,7 +1,9 @@
+import { uiText } from './locale';
 import { applyFolderChange, decodeFolders, emptyFolders, type FolderChange } from './folders';
 import type { FolderData } from './folder-types';
 export function bucketKeys(key: string) {
-  if (!/^dagFolderData(?::acct:[a-z0-9]+)?$/.test(key)) throw new Error('无效的文件夹存储位置');
+  if (!/^dagFolderData(?::acct:[a-z0-9]+)?$/.test(key))
+    throw new Error(uiText('Invalid folder storage location', '无效的文件夹存储位置'));
   const namespace = 'dag-folders' + key.slice('dagFolderData'.length);
   return [
     key,
@@ -40,7 +42,13 @@ export function recoverBucket(
       }
     }
   if (candidates.length) return candidates.sort((a, b) => b.time - a.time)[0].data;
-  if (found) throw new Error('文件夹数据无法读取，已保留原始数据');
+  if (found)
+    throw new Error(
+      uiText(
+        'Could not read the folders. The original data is still saved.',
+        '文件夹数据无法读取，已保留原始数据',
+      ),
+    );
   return emptyFolders();
 }
 export type BucketRead = FolderData | { needsMirror: true };

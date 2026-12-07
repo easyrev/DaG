@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import css from './ui.css?inline';
 const paths = {
   folder: 'M3 7V5h6l2 2h10v12H3z',
@@ -92,7 +93,7 @@ export function dialog(title: string) {
     heading = node('h2', '', title);
   box.setAttribute('aria-label', title);
   const close = () => box.close();
-  bar.append(heading, button('关闭', close, { icon: 'close', small: true }));
+  bar.append(heading, button(uiText('Close', '关闭'), close, { icon: 'close', small: true }));
   const body = node('div', 'dialog-body'),
     foot = node('div', 'foot');
   box.append(bar, body, foot);

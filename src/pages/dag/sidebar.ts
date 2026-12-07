@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import { hashString, type Scope } from './account';
 import { folderRequest, request } from './bridge';
 import { emptyFolders, exchange, folderTree, sameSortGroup, type FolderChange } from './folders';
@@ -48,7 +49,8 @@ export function createSidebar(
   const context = () => scopeId(getScope());
   const current = (id: string) => id === context() && !signal.aborted;
   const checked = (key: string) => {
-    if (!current(key)) throw new Error('帐号已切换，请重新选择');
+    if (!current(key))
+      throw new Error(uiText('The account changed. Select again.', '帐号已切换，请重新选择'));
   };
   async function read() {
     const id = context(),
@@ -78,7 +80,7 @@ export function createSidebar(
   async function mutate(change: FolderChange, id: string) {
     checked(id);
     const key = getScope().folder;
-    if (!key) throw new Error('正在识别 Gemini 帐号');
+    if (!key) throw new Error(uiText('Identifying Gemini account', '正在识别 Gemini 帐号'));
     const version = ++ticket;
     const data = await folderRequest(key, change);
     if (current(id) && version === ticket) {
@@ -89,10 +91,12 @@ export function createSidebar(
   }
   function naming(folder?: Folder, parent: string | null = null) {
     const id = context(),
-      d = dialog(folder ? '重命名文件夹' : '新建文件夹'),
+      d = dialog(
+        folder ? uiText('Rename folder', '重命名文件夹') : uiText('New folder', '新建文件夹'),
+      ),
       input = node('input');
     input.type = 'text';
-    input.placeholder = '文件夹名称';
+    input.placeholder = uiText('Folder name', '文件夹名称');
     input.setAttribute('aria-label', input.placeholder);
     input.value = folder?.name ?? '';
     const submit = async () => {
@@ -109,7 +113,7 @@ export function createSidebar(
       d.close();
     };
     d.body.append(input);
-    d.foot.append(button('保存', submit, { cls: 'primary' }));
+    d.foot.append(button(uiText('Save', '保存'), submit, { cls: 'primary' }));
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.isComposing) run(submit);
     });
@@ -118,7 +122,7 @@ export function createSidebar(
   }
   function selectFolder(ref: ConversationReference) {
     const id = context(),
-      d = dialog('移动到文件夹');
+      d = dialog(uiText('Move to folder', '移动到文件夹'));
     d.body.append(node('div', 'minor truncate', ref.title));
     for (const f of state.folders)
       d.body.append(
@@ -132,9 +136,15 @@ export function createSidebar(
         ),
       );
     if (!state.folders.length)
-      d.body.append(node('span', 'minor', '先创建一个文件夹即可归档对话。'));
+      d.body.append(
+        node(
+          'span',
+          'minor',
+          uiText('Create a folder first to organize this chat.', '先创建一个文件夹即可归档对话。'),
+        ),
+      );
     d.foot.append(
-      button('从文件夹移出', async () => {
+      button(uiText('Remove from folder', '从文件夹移出'), async () => {
         await mutate({ type: 'place', folder: null, ref }, id);
         d.close();
       }),
@@ -142,13 +152,13 @@ export function createSidebar(
   }
   function addChats(folder: Folder) {
     const id = context(),
-      d = dialog('添加对话'),
+      d = dialog(uiText('Add chats', '添加对话')),
       opts = [...nativeChats(getScope().route).values()].map((v) => v.ref);
     const here = currentRef(getScope().route);
     if (here && !opts.some((c) => c.conversationId === here.conversationId)) opts.unshift(here);
     const filter = node('input');
     filter.type = 'search';
-    filter.placeholder = '筛选侧栏已加载的对话';
+    filter.placeholder = uiText('Filter loaded sidebar chats', '筛选侧栏已加载的对话');
     filter.setAttribute('aria-label', filter.placeholder);
     const list = node('div', 'list');
     const picks = new Set<string>();
@@ -170,10 +180,19 @@ export function createSidebar(
           .includes(filter.value.toLowerCase());
     };
     if (!opts.length)
-      list.append(node('span', 'minor', '打开一段对话，或先展开 Gemini 的最近对话列表。'));
+      list.append(
+        node(
+          'span',
+          'minor',
+          uiText(
+            'Open a chat or expand recent chats in the Gemini sidebar first.',
+            '打开一段对话，或先展开 Gemini 的最近对话列表。',
+          ),
+        ),
+      );
     d.body.append(filter, list);
     const go = button(
-      '添加到「' + folder.name + '」',
+      uiText(`Add to “${folder.name}”`, `添加到「${folder.name}」`),
       async () => {
         go.disabled = true;
         try {
@@ -191,12 +210,21 @@ export function createSidebar(
   }
   function removeFolder(f: Folder) {
     const id = context(),
-      d = dialog('移除「' + f.name + '」？');
-    d.body.append(node('div', '', '其中的对话仍在 Gemini，子文件夹会上移一级。'));
+      d = dialog(uiText(`Remove “${f.name}”?`, `移除「${f.name}」？`));
+    d.body.append(
+      node(
+        'div',
+        '',
+        uiText(
+          'Chats stay in Gemini. Subfolders move up one level.',
+          '其中的对话仍在 Gemini，子文件夹会上移一级。',
+        ),
+      ),
+    );
     d.foot.append(
-      button('取消', d.close),
+      button(uiText('Cancel', '取消'), d.close),
       button(
-        '移除文件夹',
+        uiText('Remove folder', '移除文件夹'),
         async () => {
           await mutate({ type: 'delete', id: f.id }, id);
           d.close();
@@ -207,25 +235,36 @@ export function createSidebar(
   }
   function transfer() {
     const id = context(),
-      d = dialog('导入文件夹');
+      d = dialog(uiText('Import folders', '导入文件夹'));
     const input = node('input');
     input.type = 'file';
     input.accept = '.json,application/json';
-    input.setAttribute('aria-label', '选择 DaG 或 Voyager 文件夹 JSON');
+    input.setAttribute(
+      'aria-label',
+      uiText('Choose a DaG or Voyager folder JSON file', '选择 DaG 或 Voyager 文件夹 JSON'),
+    );
     d.body.append(
-      node('div', 'minor', '合并 DaG 或 Voyager 导出的 Gemini 文件夹，已有归属优先。'),
+      node(
+        'div',
+        'minor',
+        uiText(
+          'Merge Gemini folders exported by DaG or Voyager. Existing folder assignments take priority.',
+          '合并 DaG 或 Voyager 导出的 Gemini 文件夹，已有归属优先。',
+        ),
+      ),
       input,
     );
     const load = async (payload: unknown) => {
       await mutate({ type: 'merge', payload }, id);
       d.close();
-      notice('文件夹已合并');
+      notice(uiText('Folders merged', '文件夹已合并'));
     };
     d.foot.append(
       button(
-        '导入文件',
+        uiText('Import file', '导入文件'),
         async () => {
-          if (!input.files?.[0]) throw new Error('请选择 JSON 备份');
+          if (!input.files?.[0])
+            throw new Error(uiText('Select a JSON backup', '请选择 JSON 备份'));
           await load(JSON.parse(await input.files[0].text()));
         },
         { cls: 'primary' },
@@ -235,7 +274,10 @@ export function createSidebar(
     const mirror = key && localStorage.getItem(key);
     if (mirror)
       d.body.append(
-        button('导入本页的 Voyager 文件夹副本', () => load(exchange(JSON.parse(mirror)))),
+        button(
+          uiText('Import Voyager folders from this page', '导入本页的 Voyager 文件夹副本'),
+          () => load(exchange(JSON.parse(mirror))),
+        ),
       );
   }
   function setPending(value: Pending | null) {
@@ -245,7 +287,8 @@ export function createSidebar(
   }
   async function begin(folder: string) {
     const id = context();
-    if (!document.querySelector(newSelector)) throw new Error('请先展开 Gemini 侧栏');
+    if (!document.querySelector(newSelector))
+      throw new Error(uiText('Expand the Gemini sidebar first', '请先展开 Gemini 侧栏'));
     await setPending({
       scope: id,
       folder,
@@ -255,7 +298,12 @@ export function createSidebar(
     });
     checked(id);
     openNew();
-    notice('下一段新对话会加入「' + state.folders.find((f) => f.id === folder)?.name + '」');
+    notice(
+      uiText(
+        `The next new chat will be added to “${state.folders.find((f) => f.id === folder)?.name}”`,
+        `下一段新对话会加入「${state.folders.find((f) => f.id === folder)?.name}」`,
+      ),
+    );
   }
   function markSend() {
     if (!pending || pending.scope !== context() || !newChat()) return;
@@ -380,12 +428,17 @@ export function createSidebar(
       const toggle = document.querySelector<HTMLElement>(
         'button[aria-label="Open sidebar"],button[aria-label="打开侧边栏"],button[data-test-id="side-nav-menu-button"],side-nav-menu-button button',
       );
-      area.append(button('展开文件夹', () => toggle?.click(), { icon: 'folder', small: true }));
+      area.append(
+        button(uiText('Expand folders', '展开文件夹'), () => toggle?.click(), {
+          icon: 'folder',
+          small: true,
+        }),
+      );
       s.root.replaceChildren(area);
       return;
     }
     const title = button(
-      '文件夹',
+      uiText('Folders', '文件夹'),
       () => {
         folded = !folded;
         title.setAttribute('aria-expanded', String(!folded));
@@ -396,26 +449,29 @@ export function createSidebar(
     title.append(icon('down'));
     title.setAttribute('aria-expanded', String(!folded));
     title.setAttribute('aria-controls', contents.id);
-    const add = button('新建文件夹', () => naming(), { icon: 'plus', small: true }),
+    const add = button(uiText('New folder', '新建文件夹'), () => naming(), {
+        icon: 'plus',
+        small: true,
+      }),
       more = button(
-        '文件夹操作',
+        uiText('Folder actions', '文件夹操作'),
         () =>
           menu(more, [
             [
-              '移动当前对话',
+              uiText('Move current chat', '移动当前对话'),
               () => {
                 const ref = currentRef(getScope().route);
-                if (!ref) throw new Error('请先打开一段对话');
+                if (!ref) throw new Error(uiText('Open a chat first', '请先打开一段对话'));
                 selectFolder(ref);
               },
             ],
-            ['导入文件夹', transfer],
+            [uiText('Import folders', '导入文件夹'), transfer],
             [
-              '导出文件夹',
+              uiText('Export folders', '导出文件夹'),
               () => {
                 if (failure) throw new Error(failure);
                 saveFile(
-                  'DaG 文件夹.json',
+                  uiText('DaG folders.json', 'DaG 文件夹.json'),
                   new Blob([JSON.stringify(exchange(state), null, 2)], {
                     type: 'application/json',
                   }),
@@ -430,8 +486,12 @@ export function createSidebar(
     area.append(top, contents);
     add.disabled = !getScope().folder || !!failure;
     more.disabled = !getScope().folder;
-    if (failure) contents.append(button(failure + ' · 重试', read, { cls: 'minor' }));
-    if (!getScope().folder) contents.append(node('span', 'minor', '正在识别 Gemini 帐号'));
+    if (failure)
+      contents.append(button(failure + uiText(' · Retry', ' · 重试'), read, { cls: 'minor' }));
+    if (!getScope().folder)
+      contents.append(
+        node('span', 'minor', uiText('Identifying Gemini account', '正在识别 Gemini 帐号')),
+      );
     let dragging: Folder | null = null;
     let indicator: HTMLElement | null = null;
     function clearIndicator() {
@@ -449,20 +509,20 @@ export function createSidebar(
         );
         toggle.setAttribute('aria-expanded', String(f.isExpanded !== false));
         const more = button(
-          f.name + '的操作',
+          uiText(`Actions for ${f.name}`, `${f.name}的操作`),
           () =>
             menu(more, [
-              ['在这里开新对话', () => begin(f.id)],
-              ['添加已有对话', () => addChats(f)],
-              ['创建子文件夹', () => naming(undefined, f.id)],
-              ['重命名', () => naming(f)],
-              ['移除文件夹', () => removeFolder(f)],
+              [uiText('Start a chat here', '在这里开新对话'), () => begin(f.id)],
+              [uiText('Add existing chats', '添加已有对话'), () => addChats(f)],
+              [uiText('Create subfolder', '创建子文件夹'), () => naming(undefined, f.id)],
+              [uiText('Rename', '重命名'), () => naming(f)],
+              [uiText('Remove folder', '移除文件夹'), () => removeFolder(f)],
             ]),
           { icon: 'more', small: true, cls: 'reveal' },
         );
         row.append(toggle, more);
         toggle.draggable = true;
-        toggle.title = '拖动调整同级文件夹顺序';
+        toggle.title = uiText('Drag to reorder folders at this level', '拖动调整同级文件夹顺序');
         toggle.addEventListener('dragstart', (e) => {
           if (!e.dataTransfer) return;
           dragging = f;
@@ -527,10 +587,14 @@ export function createSidebar(
         for (const ref of state.folderContents[f.id] ?? []) {
           const item = node('div', 'row');
           item.style.paddingInlineStart = Math.min(depth + 1, 6) * 10 + 'px';
-          const link = button(ref.title || '对话', () => openChat(ref, getScope().route), {
-            cls: 'grow filed',
-          });
-          const act = button('移动此对话', () => selectFolder(ref), {
+          const link = button(
+            ref.title || uiText('Chat', '对话'),
+            () => openChat(ref, getScope().route),
+            {
+              cls: 'grow filed',
+            },
+          );
+          const act = button(uiText('Move this chat', '移动此对话'), () => selectFolder(ref), {
             icon: 'more',
             small: true,
             cls: 'reveal',
@@ -593,7 +657,7 @@ export function createSidebar(
     moveCurrent() {
       const ref = currentRef(getScope().route);
       if (ref) selectFolder(ref);
-      else notice('请先打开一段对话');
+      else notice(uiText('Open a chat first', '请先打开一段对话'));
     },
   };
 }

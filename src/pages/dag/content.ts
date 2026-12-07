@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import './width.css';
 import './site.css';
 import { accountEmail, isolationKey, scopes, type Profiles } from './account';
@@ -47,10 +48,10 @@ const openBatch = () => import('./delete').then((m) => m.batchDelete(liveScope, 
 const sidebar = createSidebar(
   liveScope,
   () => [
-    ['导出对话', openExport],
-    ['批量删除对话', openBatch],
-    ['记住当前模型', model.remember],
-    ['找回待确认的消息', recovery.open],
+    [uiText('Export chat', '导出对话'), openExport],
+    [uiText('Delete multiple chats', '批量删除对话'), openBatch],
+    [uiText('Remember model', '记住当前模型'), model.remember],
+    [uiText('Recover unconfirmed messages', '找回待确认的消息'), recovery.open],
   ],
   signal,
 );
@@ -71,7 +72,9 @@ function panelActions() {
   if (inline?.el.isConnected && host.contains(inline.el)) return;
   inline?.el.remove();
   inline = surface('document-actions');
-  const label = host.matches('immersive-editor') ? '复制 Canvas 文档' : '导出研究报告';
+  const label = host.matches('immersive-editor')
+    ? uiText('Copy Canvas document', '复制 Canvas 文档')
+    : uiText('Export research report', '导出研究报告');
   inline.root.append(
     button(
       label,
@@ -79,9 +82,10 @@ function panelActions() {
         ? async () => {
             const { canvasRoot, extract } = await import('./extract');
             const canvas = canvasRoot();
-            if (!canvas) throw new Error('请打开 Canvas 文档');
+            if (!canvas)
+              throw new Error(uiText('Open a Canvas document first', '请打开 Canvas 文档'));
             await navigator.clipboard.writeText(extract(canvas).markdown);
-            notice('已复制 Canvas 文档');
+            notice(uiText('Canvas document copied', '已复制 Canvas 文档'));
           }
         : openExport,
       { icon: 'export', cls: 'pill' },

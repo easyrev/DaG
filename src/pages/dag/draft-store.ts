@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 export interface Draft {
   text: string;
   at: number;
@@ -28,7 +29,8 @@ async function pruneNewDrafts(activeKey: string, now: number) {
   if (stale.length) await chrome.storage.local.remove(stale);
 }
 export async function storeDraft(key: string, next: Draft, expected?: Draft) {
-  if (!/^dag:acct:[a-z0-9]+:draft:[\w-]+$/.test(key)) throw new Error('无法识别草稿位置');
+  if (!/^dag:acct:[a-z0-9]+:draft:[\w-]+$/.test(key))
+    throw new Error(uiText('Could not identify the draft location', '无法识别草稿位置'));
   return navigator.locks.request(key.split(':draft:')[0] + ':draft', () =>
     saveDraft(key, next, expected),
   );

@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import { button, node, surface } from './ui';
 import { request } from './runtime';
 import type { Scope } from './account';
@@ -11,6 +12,12 @@ export interface Usage {
   weekly: Metric | null;
   at: number;
 }
+function displayPercent(percent: string) {
+  return percent
+    .replace(/^已用 /, uiText('Used: ', '已用 '))
+    .replace(/^剩余 /, uiText('Remaining: ', '剩余 '));
+}
+
 export function usageRoot(doc: Document = document) {
   const block = doc.querySelector('[data-testid="current-usage"],[data-testid="weekly-usage"]');
   return (
@@ -70,7 +77,9 @@ export function usagePanel(getScope: () => Scope, signal: AbortSignal) {
         snapshot = fresh;
       }
     } catch (error) {
-      if (key === target) refreshError = error instanceof Error ? error.message : '读取用量失败';
+      if (key === target)
+        refreshError =
+          error instanceof Error ? error.message : uiText('Could not read usage', '读取用量失败');
     } finally {
       if (refreshing === target) refreshing = '';
       if (key === target && !signal.aborted) render();
@@ -87,32 +96,43 @@ export function usagePanel(getScope: () => Scope, signal: AbortSignal) {
     const box = node('div', 'quota');
     if (open) {
       const pop = node('div', 'quota-pop');
-      pop.append(node('strong', '', 'Gemini 使用限额'));
+      pop.append(node('strong', '', uiText('Gemini usage limits', 'Gemini 使用限额')));
       if (snapshot) {
         for (const [label, metric] of [
-          ['当前', snapshot.daily],
-          ['本周', snapshot.weekly],
+          [uiText('Current', '当前'), snapshot.daily],
+          [uiText('This week', '本周'), snapshot.weekly],
         ] as const)
           if (metric)
-            pop.append(node('p', '', label + ' · ' + metric.percent + ' ' + metric.detail));
-        pop.append(node('p', 'minor', '读取于 ' + new Date(snapshot.at).toLocaleString()));
+            pop.append(
+              node('p', '', label + ' · ' + displayPercent(metric.percent) + ' ' + metric.detail),
+            );
+        pop.append(
+          node(
+            'p',
+            'minor',
+            uiText('Last checked: ', '读取于 ') + new Date(snapshot.at).toLocaleString(),
+          ),
+        );
       }
       const reading = refreshing === key && !!key;
-      const refreshButton = button(reading ? '正在读取用量…' : '刷新用量', refresh);
+      const refreshButton = button(
+        reading ? uiText('Checking usage…', '正在读取用量…') : uiText('Refresh usage', '刷新用量'),
+        refresh,
+      );
       refreshButton.disabled = reading;
       if (refreshError) pop.append(node('p', 'minor', refreshError));
-      pop.append(refreshButton, button('查看官方用量', visit));
+      pop.append(refreshButton, button(uiText('View official usage', '查看官方用量'), visit));
       box.append(pop);
     }
     const b = button(
       snapshot
         ? [
-            snapshot.daily && '当前 ' + snapshot.daily.percent,
-            snapshot.weekly && '周 ' + snapshot.weekly.percent,
+            snapshot.daily && uiText('Current: ', '当前 ') + displayPercent(snapshot.daily.percent),
+            snapshot.weekly && uiText('Weekly: ', '周 ') + displayPercent(snapshot.weekly.percent),
           ]
             .filter(Boolean)
             .join(' · ')
-        : '用量',
+        : uiText('Usage', '用量'),
       () => {
         open = !open;
         render();

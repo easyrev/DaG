@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import DOMPurify from 'dompurify';
 import Turndown from 'turndown';
 import type { Turn } from './gemini';
@@ -197,7 +198,7 @@ export function extract(root: HTMLElement, report?: 'clean' | 'sources') {
     } else if (url) {
       const a = document.createElement('a');
       a.href = url;
-      a.textContent = img.alt || '图片';
+      a.textContent = img.alt || uiText('Image', '图片');
       img.replaceWith(a);
     } else img.remove();
   }
@@ -208,7 +209,7 @@ export function extract(root: HTMLElement, report?: 'clean' | 'sources') {
   }
   if (report === 'sources' && sources.size) {
     const h = document.createElement('h2');
-    h.textContent = '来源';
+    h.textContent = uiText('Sources', '来源');
     const ol = document.createElement('ol');
     for (const [href, label] of sources) {
       const li = document.createElement('li'),
@@ -239,7 +240,9 @@ export function markdownDoc(title: string, msgs: ExportMessage[]) {
     title +
     '\n\n' +
     msgs
-      .map((m) => '## ' + (m.role === 'user' ? '你' : 'Gemini') + '\n\n' + m.markdown)
+      .map(
+        (m) => '## ' + (m.role === 'user' ? uiText('You', '你') : 'Gemini') + '\n\n' + m.markdown,
+      )
       .join('\n\n') +
     '\n'
   );

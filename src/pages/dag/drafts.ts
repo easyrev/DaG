@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import { readSelection, applySelection, sameSelection } from './draft-selection';
 import { request } from './bridge';
 import { extractConversationIdFromHref } from './identity';
@@ -99,7 +100,9 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     if (!keepActive) active = false;
     if (dirty && last && key) {
       dirty = false;
-      void write(key, last, selectionOnly ? last : undefined).catch(() => notice('草稿暂未保存'));
+      void write(key, last, selectionOnly ? last : undefined).catch(() =>
+        notice(uiText('Draft could not be saved', '草稿暂未保存')),
+      );
     }
   }
   function mark() {
@@ -128,7 +131,7 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
       // Persist the first keystroke immediately; drain subsequent edits on pause, max-wait, or hide.
       active = true;
       dirty = false;
-      void write(key, last).catch(() => notice('草稿暂未保存'));
+      void write(key, last).catch(() => notice(uiText('Draft could not be saved', '草稿暂未保存')));
     } else {
       dirty = true;
       if (!maxTimer) maxTimer = window.setTimeout(() => flush(true), MAX_WAIT_MS);
@@ -166,7 +169,7 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
       draft: last,
     };
     void request('draft', { op: 'remember', key, expected: last }).catch(() =>
-      notice('待确认的消息暂未保存'),
+      notice(uiText('Could not save the message awaiting confirmation', '待确认的消息暂未保存')),
     );
   }
   function confirm() {
@@ -215,7 +218,7 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
       )
         last = undefined;
       void write(pending.key, { text: '', at: now(), writer }, pending.draft).catch(() =>
-        notice('草稿暂未保存'),
+        notice(uiText('Draft could not be saved', '草稿暂未保存')),
       );
     }
     if (pending.isNew && !destination) return;
@@ -238,7 +241,7 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
             sync();
           }
         })
-        .catch(() => notice('草稿暂未迁移'))
+        .catch(() => notice(uiText('Draft could not be moved', '草稿暂未迁移')))
         .finally(() => {
           if (promotion?.done === done) promotion = undefined;
         });

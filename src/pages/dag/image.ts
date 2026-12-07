@@ -1,6 +1,10 @@
+import { localizePage } from './localize-page';
 import type { ExportMessage } from './extract';
 import { paper } from './paper';
 import { raster } from './raster';
+
+localizePage();
+
 async function encode(message: ExportMessage) {
   const el = paper(document, '', [message]);
   el.style.cssText = 'width:800px;margin:0;padding:32px';

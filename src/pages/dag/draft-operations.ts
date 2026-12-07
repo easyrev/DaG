@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import { claimLegacyDraft, tabDraftSlot } from './draft-session';
 import { recoveryKey, storeDraft, saveDraft, type Draft } from './draft-store';
 
@@ -12,7 +13,7 @@ export interface DraftOperation {
 
 export function handleDraft(message: DraftOperation, tab: number) {
   const match = /^(dag:acct:[a-z0-9]+):draft:([\w-]+)$/.exec(message.key);
-  if (!match) throw Error('无法识别草稿位置');
+  if (!match) throw Error(uiText('Could not identify the draft location', '无法识别草稿位置'));
   const [, account, id] = match;
   if (id !== 'new' && !message.op && message.value)
     return storeDraft(message.key, message.value, message.expected);
@@ -45,7 +46,7 @@ export function handleDraft(message: DraftOperation, tab: number) {
         !message.expected ||
         !message.value
       )
-        throw Error('无法迁移草稿');
+        throw Error(uiText('Could not move the draft', '无法迁移草稿'));
       const target = account + ':draft:' + destination;
       const rows = await chrome.storage.local.get([key, target]);
       const source = rows[key] as Draft | undefined;
@@ -59,7 +60,7 @@ export function handleDraft(message: DraftOperation, tab: number) {
       await chrome.storage.local.set(changes);
       return;
     }
-    if (!message.value) throw Error('缺少草稿');
+    if (!message.value) throw Error(uiText('Draft missing', '缺少草稿'));
     return saveDraft(key, message.value, message.expected);
   });
 }

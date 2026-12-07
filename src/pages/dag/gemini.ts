@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import { hashString } from './account';
 import type { ConversationReference } from './folder-types';
 import { extractConversationIdFromHref } from './identity';
@@ -84,7 +85,7 @@ export function nativeChats(
       link.querySelector('.conversation-title,[data-test-id="conversation-title"]')?.textContent ||
       link.textContent ||
       link.getAttribute('aria-label') ||
-      '对话';
+      uiText('Chat', '对话');
     chats.set(id, {
       link,
       ref: { conversationId: id, url, title: label.trim(), addedAt: Date.now() },
@@ -107,7 +108,7 @@ export function currentRef(route: string): ConversationReference | null {
           ?.textContent?.trim() ||
         document.querySelector('.query-text-line')?.textContent?.trim().slice(0, 100) ||
         document.title.replace(/\s*[-–]\s*Gemini$/, '') ||
-        '对话',
+        uiText('Chat', '对话'),
       addedAt: Date.now(),
     }
   );
@@ -116,7 +117,7 @@ export function openChat(ref: ConversationReference, route: string) {
   const url =
     validChatUrl(ref.url || '', route) ??
     validChatUrl('/app/' + encodeURIComponent(ref.conversationId.replace(/^c_/, '')), route);
-  if (!url) throw new Error('无法打开这个对话链接');
+  if (!url) throw new Error(uiText('Could not open this chat link', '无法打开这个对话链接'));
   const id = extractConversationIdFromHref(url)!;
   const native = nativeChats(route).get(id);
   if (native) {
@@ -128,7 +129,13 @@ export function openChat(ref: ConversationReference, route: string) {
 }
 export function openNew() {
   const a = document.querySelector<HTMLElement>(newSelector);
-  if (!a) throw new Error('请先展开 Gemini 侧栏，再打开新对话');
+  if (!a)
+    throw new Error(
+      uiText(
+        'Expand the Gemini sidebar before starting a new chat',
+        '请先展开 Gemini 侧栏，再打开新对话',
+      ),
+    );
   a.click();
 }
 export interface Turn {
@@ -204,7 +211,11 @@ export function waitFor<T>(read: () => T | undefined | null | false, ms = 2400):
           return;
         }
         if (Date.now() >= end) {
-          reject(new Error('Gemini 未显示预期的控件'));
+          reject(
+            new Error(
+              uiText('Gemini did not show the expected control', 'Gemini 未显示预期的控件'),
+            ),
+          );
           return;
         }
         window.setTimeout(check, 65);

@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import type { Usage } from './quota';
 const pending = new Map<string, Promise<Usage>>();
 
@@ -7,9 +8,12 @@ export function refreshUsage(account: unknown, page: URL, windowId: number) {
     !/^dag:acct:[a-z0-9]+$/.test(account) ||
     page.origin !== 'https://gemini.google.com'
   )
-    throw new Error('无法确定当前 Gemini 帐号');
+    throw new Error(
+      uiText('Could not identify the current Gemini account', '无法确定当前 Gemini 帐号'),
+    );
   const route = /^(\/u\/\d+)?\/(?:app|gem)(?:\/|$)/.exec(page.pathname);
-  if (!route) throw new Error('请从 Gemini 对话刷新用量');
+  if (!route)
+    throw new Error(uiText('Refresh usage from a Gemini chat', '请从 Gemini 对话刷新用量'));
   const url = page.origin + (route[1] ?? '') + '/usage',
     key = account + ':usage';
   const current = pending.get(key);
@@ -22,7 +26,8 @@ export function refreshUsage(account: unknown, page: URL, windowId: number) {
 async function readOfficialPage(url: string, key: string, windowId: number) {
   const tab = await chrome.tabs.create({ url: 'about:blank', active: false, windowId });
   const id = tab.id;
-  if (id === undefined) throw new Error('无法打开官方限额页');
+  if (id === undefined)
+    throw new Error(uiText('Could not open the official usage page', '无法打开官方限额页'));
   let claimed = false,
     partial: ReturnType<typeof setTimeout> | undefined;
   const activated = (active: chrome.tabs.OnActivatedInfo) => {
@@ -67,13 +72,22 @@ async function readOfficialPage(url: string, key: string, windowId: number) {
     accept(fresh);
   };
   const removed = (tabId: number) => {
-    if (tabId === id) fail(new Error('官方限额页已关闭'));
+    if (tabId === id)
+      fail(new Error(uiText('The official usage page was closed', '官方限额页已关闭')));
   };
   chrome.storage.onChanged.addListener(changed);
   chrome.tabs.onRemoved.addListener(removed);
   chrome.tabs.onActivated.addListener(activated);
   const timeout = setTimeout(
-    () => fail(new Error('官方页面尚未显示这个帐号的额度，可点「查看官方用量」')),
+    () =>
+      fail(
+        new Error(
+          uiText(
+            'Usage is not available for this account yet. Select “View official usage” to check.',
+            '官方页面尚未显示这个帐号的额度，可点「查看官方用量」',
+          ),
+        ),
+      ),
     20000,
   );
   try {

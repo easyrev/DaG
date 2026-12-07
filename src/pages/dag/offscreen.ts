@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import type { ExportMessage } from './extract';
 export async function renderAnswer(message: ExportMessage) {
   // One offscreen document per extension profile. Queue simultaneous clipboard gestures from separate tabs.
@@ -11,11 +12,15 @@ export async function renderAnswer(message: ExportMessage) {
       await chrome.offscreen.createDocument({
         url: path,
         reasons: [chrome.offscreen.Reason.BLOBS],
-        justification: '把用户选中的 Gemini 回答排版为剪贴板 PNG 图片。',
+        justification: uiText(
+          'Render the selected Gemini response as a PNG for the clipboard.',
+          '把用户选中的 Gemini 回答排版为剪贴板 PNG 图片。',
+        ),
       });
     try {
       const reply = await chrome.runtime.sendMessage({ target: 'dag-image', message });
-      if (!reply?.bytes) throw new Error(reply?.error || '图片渲染未完成');
+      if (!reply?.bytes)
+        throw new Error(reply?.error || uiText('Image rendering did not finish', '图片渲染未完成'));
       return reply.bytes as string;
     } finally {
       await chrome.offscreen.closeDocument();

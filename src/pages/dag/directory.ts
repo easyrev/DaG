@@ -1,3 +1,4 @@
+import { uiText } from './locale';
 import { request } from './bridge';
 import { currentId, questionText, sharedPage, turns, type Turn, waitFor } from './gemini';
 import { outlineView, type Entry } from './outline-view';
@@ -49,7 +50,7 @@ export function directory(
     go,
     async (id) => {
       if (!key || key !== storageKey() || route !== location.pathname)
-        throw new Error('请等待 Gemini 载入当前对话');
+        throw new Error(uiText('Wait for Gemini to load this chat', '请等待 Gemini 载入当前对话'));
       await request('star', { key, id, value: !stars.has(id) });
     },
     (value) => {
@@ -112,7 +113,13 @@ export function directory(
       }
     }
     if (ticket !== jump || location.pathname !== page || signal.aborted) return;
-    if (!turn) throw new Error('Gemini 尚未加载这一轮，可先展开更早的记录');
+    if (!turn)
+      throw new Error(
+        uiText(
+          'Gemini has not loaded this turn yet. Expand earlier messages first.',
+          'Gemini 尚未加载这一轮，可先展开更早的记录',
+        ),
+      );
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     turn.el.scrollIntoView({ block: 'start', behavior: reduced ? 'instant' : 'smooth' });
     const range = new Range();
@@ -175,7 +182,7 @@ export function directory(
     mounted = [];
     for (const t of all) {
       if (t.role !== 'user') continue;
-      const label = questionText(t.el).replace(/\s+/g, ' ') || '提问';
+      const label = questionText(t.el).replace(/\s+/g, ' ') || uiText('Question', '提问');
       const prior = owners.get(t.el);
       // Gemini can advance the URL while the previous conversation is still on screen.
       if (

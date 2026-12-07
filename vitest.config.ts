@@ -1,4 +1,9 @@
 import { defineConfig } from 'vitest/config';
 export default defineConfig({
-  test: { include: ['tests/**/*.test.ts'], environment: 'jsdom', maxWorkers: 1 },
+  test: {
+    setupFiles: ['./tests/locale-setup.ts'],
+    include: ['tests/**/*.test.ts'],
+    environment: 'jsdom',
+    maxWorkers: 1,
+  },
 });
