@@ -356,3 +356,13 @@ select {
 [hidden] {
   display: none !important;
 }
+
+.folder-toggle[draggable='true'] {
+  cursor: grab;
+}
+.folder-row[data-insert='before'] {
+  box-shadow: inset 0 2px var(--accent);
+}
+.folder-row[data-insert='after'] {
+  box-shadow: inset 0 -2px var(--accent);
+}

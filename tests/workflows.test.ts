@@ -344,3 +344,92 @@ it('mounts alongside the native sections, survives All collapsing, and follows a
   expect(contents.hidden).toBe(true);
   expect(folders.nextSibling).toBe(nextAll);
 });
+
+it('hides filed rows only in All and restores them when unfiled or the account changes', async () => {
+  const { createSidebar } = await import('../src/pages/dag/sidebar');
+  let scope = scopes('/app', 'a@example.org', {}, false);
+  const folders = applyFolderChange(emptyFolders(), {
+    type: 'create',
+    id: 'f',
+    name: '研究',
+    parent: null,
+  });
+  const filed = applyFolderChange(folders, {
+    type: 'place',
+    folder: 'f',
+    ref: { conversationId: 'c_saved', url: '/app/real', title: '研究笔记', addedAt: 1 },
+  });
+  store[scope.folder!] = filed;
+  document.body.innerHTML =
+    '<bard-sidenav><a href="/app/real">Outside</a><conversations-list><gem-nav-list-item data-test-id="conversation"><a href="/app/real">Filed</a><div class="hovered-trailing-content"><gem-icon class="conversation-pin-icon"></gem-icon></div></gem-nav-list-item><a href="/app/other">Other</a></conversations-list></bard-sidenav>';
+  const sidebar = createSidebar(
+    () => scope,
+    () => [],
+    controller.signal,
+  );
+  sidebar.sync();
+  const list = document.querySelector('conversations-list')!;
+  const row = list.querySelector('gem-nav-list-item')!;
+  const hidden = '[data-dag-filed-row]';
+  await vi.waitFor(() => expect(row.matches(hidden)).toBe(true));
+  expect(document.querySelectorAll(hidden)).toHaveLength(1);
+  list.insertAdjacentHTML('beforeend', '<a href="/app/saved">Later</a>');
+  sidebar.sync();
+  expect(list.lastElementChild!.matches(hidden)).toBe(true);
+  // Gemini can render the pin/menu beside the chat link instead of inside it.
+  list.innerHTML =
+    '<div><a data-test-id="conversation" href="/app/real">Filed</a><div class="conversation-actions-container"><button>Pin</button></div></div><div><a href="/app/other">Other</a><div class="conversation-actions-container"><button>Pin</button></div></div>';
+  sidebar.sync();
+  const [filedPin, otherPin] = list.querySelectorAll('button');
+  expect(filedPin.closest(hidden)).toBeTruthy();
+  expect(otherPin.closest(hidden)).toBeNull();
+  store[scope.folder!] = folders;
+  for (const listener of listeners) listener({ [scope.folder!]: { newValue: folders } }, 'local');
+  await vi.waitFor(() => expect(document.querySelectorAll(hidden)).toHaveLength(0));
+  store[scope.folder!] = filed;
+  for (const listener of listeners) listener({ [scope.folder!]: { newValue: filed } }, 'local');
+  await vi.waitFor(() => expect(filedPin.closest(hidden)).toBeTruthy());
+  scope = scopes('/u/1/app', 'b@example.org', {}, false);
+  sidebar.sync();
+  expect(document.querySelectorAll(hidden)).toHaveLength(0);
+});
+
+it('drags a folder before or after a sibling and saves both orders', async () => {
+  const { createSidebar } = await import('../src/pages/dag/sidebar');
+  const scope = scopes('/app', 'a@example.org', {}, false);
+  const folders = ['A', 'B', 'C'].reduce(
+    (data, name) => applyFolderChange(data, { type: 'create', id: name, name, parent: null }),
+    emptyFolders(),
+  );
+  store[scope.folder!] = folders;
+  document.body.innerHTML =
+    '<bard-sidenav><conversations-list></conversations-list></bard-sidenav>';
+  createSidebar(
+    () => scope,
+    () => [],
+    controller.signal,
+  ).sync();
+  const root = document.querySelector('dag-folders')!.shadowRoot!;
+  const labels = () =>
+    [...root.querySelectorAll('.folder-toggle')].map((b) => b.getAttribute('aria-label'));
+  await vi.waitFor(() => expect(labels()).toEqual(['A', 'B', 'C']));
+  function drag(name: string, target: string, y: number) {
+    const toggle = root.querySelector<HTMLButtonElement>(
+      '.folder-toggle[aria-label="' + name + '"]',
+    )!;
+    expect(toggle.draggable).toBe(true);
+    const start = new Event('dragstart', { bubbles: true });
+    Object.defineProperty(start, 'dataTransfer', { value: { setData: vi.fn() } });
+    toggle.dispatchEvent(start);
+    const row = root.querySelector('[aria-label="' + target + '"]')!.closest('.folder-row')!;
+    row.dispatchEvent(new MouseEvent('dragover', { clientY: y, cancelable: true }));
+    expect(row.getAttribute('data-insert')).toBe(y < 15 ? 'before' : 'after');
+    row.dispatchEvent(new MouseEvent('drop', { clientY: y }));
+  }
+  drag('C', 'A', 1);
+  await vi.waitFor(() => expect(labels()).toEqual(['C', 'A', 'B']));
+  drag('A', 'B', 29);
+  await vi.waitFor(() => expect(labels()).toEqual(['C', 'B', 'A']));
+  const saved = store[scope.folder!] as typeof folders;
+  expect(saved.folders.map((f) => f.sortIndex)).toEqual([2, 1, 0]);
+});

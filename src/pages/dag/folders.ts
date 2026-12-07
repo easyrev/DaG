@@ -5,6 +5,7 @@ import { cutFolderCycles, findCycleRoots } from './tree';
 export type FolderChange =
   | { type: 'create'; id: string; name: string; parent: string | null }
   | { type: 'rename'; id: string; name: string }
+  | { type: 'reorder'; id: string; target: string; position: 'before' | 'after' }
   | { type: 'expand'; id: string; value: boolean }
   | { type: 'delete'; id: string }
   | { type: 'place'; folder: string | null; ref: ConversationReference }
@@ -58,6 +59,16 @@ export function importFolders(input: unknown): FolderData {
   const data = decodeFolders(input.data);
   return { ...data, folders: cutFolderCycles(data.folders) };
 }
+export function sameSortGroup(a: Folder, b: Folder) {
+  return (a.parentId ?? null) === (b.parentId ?? null) && !!a.pinned === !!b.pinned;
+}
+function compareFolders(a: Folder, b: Folder) {
+  return (
+    Number(!!b.pinned) - Number(!!a.pinned) ||
+    (a.sortIndex ?? Infinity) - (b.sortIndex ?? Infinity) ||
+    a.name.localeCompare(b.name)
+  );
+}
 export function applyFolderChange(
   previous: FolderData,
   change: FolderChange,
@@ -93,6 +104,23 @@ export function applyFolderChange(
       const f = find(change.id);
       f.name = name(change.name);
       f.updatedAt = now;
+      break;
+    }
+    case 'reorder': {
+      const source = find(change.id);
+      const target = find(change.target);
+      if (source === target) break;
+      if (!sameSortGroup(source, target)) throw new Error('只能在同一级别和置顶分组内排序');
+      const siblings = data.folders
+        .filter((f) => f !== source && sameSortGroup(f, target))
+        .sort(compareFolders);
+      siblings.splice(siblings.indexOf(target) + Number(change.position === 'after'), 0, source);
+      siblings.forEach((folder, index) => {
+        if (folder.sortIndex !== index) {
+          folder.sortIndex = index;
+          folder.updatedAt = now;
+        }
+      });
       break;
     }
     case 'expand':
@@ -154,13 +182,7 @@ export function folderTree(data: FolderData): { folder: Folder; depth: number }[
     if (!children.has(p)) children.set(p, []);
     children.get(p)!.push(f);
   }
-  const sorted = (parent: string | null) =>
-    (children.get(parent) ?? []).sort(
-      (a, b) =>
-        Number(!!b.pinned) - Number(!!a.pinned) ||
-        (a.sortIndex ?? Infinity) - (b.sortIndex ?? Infinity) ||
-        a.name.localeCompare(b.name),
-    );
+  const sorted = (parent: string | null) => (children.get(parent) ?? []).sort(compareFolders);
   const pending = sorted(null)
       .reverse()
       .map((folder) => ({ folder, depth: 0 })),

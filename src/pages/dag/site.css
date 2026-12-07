@@ -60,3 +60,7 @@
 ) {
   scroll-margin-block-start: 72px;
 }
+
+[data-dag-filed-row] {
+  display: none !important;
+}

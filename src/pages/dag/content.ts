@@ -148,7 +148,7 @@ observer.observe(document.body, {
   childList: true,
   characterData: true,
   attributes: true,
-  attributeFilter: ['aria-label', 'aria-expanded', 'data-email'],
+  attributeFilter: ['aria-label', 'aria-expanded', 'data-email', 'href'],
 });
 let theme: boolean | undefined;
 function syncTheme() {

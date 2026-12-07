@@ -1,6 +1,6 @@
 import { hashString, type Scope } from './account';
 import { folderRequest, request } from './bridge';
-import { emptyFolders, exchange, folderTree, type FolderChange } from './folders';
+import { emptyFolders, exchange, folderTree, sameSortGroup, type FolderChange } from './folders';
 import type { Folder, ConversationReference } from './folder-types';
 import {
   composerText,
@@ -18,7 +18,7 @@ import {
   sideSelector,
   validChatUrl,
 } from './gemini';
-import { extractConversationIdFromHref } from './identity';
+import { conversationKeys, extractConversationIdFromHref } from './identity';
 import { button, dialog, icon, menu, node, notice, run, saveFile, surface } from './ui';
 type Pending = {
   scope: string;
@@ -327,7 +327,49 @@ export function createSidebar(
         busy = false;
       });
   }
+  let filedIds = new Set<string>();
+  let hiddenRows = new Set<Element>();
+  function syncFiledRows(list: Element | null) {
+    const next = new Set<Element>();
+    if (list && filedIds.size) {
+      for (const link of list.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+        if (link.origin !== location.origin) continue;
+        const id = extractConversationIdFromHref(link.pathname);
+        if (!id || !filedIds.has(id)) continue;
+        const row = link.closest(
+          'gem-nav-list-item[data-test-id="conversation"],conversation-list-item,li,[data-test-id="conversation-item"],.conversation-items-container',
+        );
+        const target = row && list.contains(row) && row !== list ? row : link;
+        next.add(target);
+        const actions = target.nextElementSibling;
+        if (actions?.matches('.conversation-actions-container')) next.add(actions);
+      }
+    }
+    for (const row of next) {
+      if (!row.hasAttribute('data-dag-filed-row')) row.setAttribute('data-dag-filed-row', '');
+    }
+    for (const row of hiddenRows) {
+      if (!next.has(row)) row.removeAttribute('data-dag-filed-row');
+    }
+    hiddenRows = next;
+  }
+  const chatListSelector =
+    'conversations-list,[data-test-id="conversations-list"],.chat-history-list';
+  const allSectionSelector = 'expandable-section[data-test-id="chats-expandable-section"]';
+  function allList(container: Element | null) {
+    const section = container?.querySelector(allSectionSelector);
+    return (
+      section?.querySelector(chatListSelector) ??
+      section ??
+      container?.querySelector(chatListSelector) ??
+      null
+    );
+  }
   function render() {
+    filedIds = new Set(
+      Object.values(state.folderContents).flatMap((refs) => refs.flatMap(conversationKeys)),
+    );
+    syncFiledRows(allList(document.querySelector(sideSelector)));
     const id = context();
     const area = node('div', 'folder-area'),
       top = node('div', 'folder-heading'),
@@ -390,14 +432,20 @@ export function createSidebar(
     more.disabled = !getScope().folder;
     if (failure) contents.append(button(failure + ' · 重试', read, { cls: 'minor' }));
     if (!getScope().folder) contents.append(node('span', 'minor', '正在识别 Gemini 帐号'));
+    let dragging: Folder | null = null;
+    let indicator: HTMLElement | null = null;
+    function clearIndicator() {
+      indicator?.removeAttribute('data-insert');
+      indicator = null;
+    }
     if (!failure)
       for (const { folder: f, depth } of folderTree(state)) {
-        const row = node('div', 'row');
+        const row = node('div', 'row folder-row');
         row.style.paddingInlineStart = Math.min(depth, 5) * 10 + 'px';
         const toggle = button(
           f.name,
           () => mutate({ type: 'expand', id: f.id, value: f.isExpanded === false }, id),
-          { icon: f.isExpanded === false ? 'arrow' : 'down', cls: 'grow' },
+          { icon: f.isExpanded === false ? 'arrow' : 'down', cls: 'grow folder-toggle' },
         );
         toggle.setAttribute('aria-expanded', String(f.isExpanded !== false));
         const more = button(
@@ -413,11 +461,61 @@ export function createSidebar(
           { icon: 'more', small: true, cls: 'reveal' },
         );
         row.append(toggle, more);
+        toggle.draggable = true;
+        toggle.title = '拖动调整同级文件夹顺序';
+        toggle.addEventListener('dragstart', (e) => {
+          if (!e.dataTransfer) return;
+          dragging = f;
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('application/x-dag-folder', f.id);
+        });
+        toggle.addEventListener('dragend', () => {
+          dragging = null;
+          clearIndicator();
+        });
+        const position = (e: DragEvent) => {
+          const bounds = row.getBoundingClientRect();
+          return e.clientY < bounds.top + bounds.height / 2 ? 'before' : 'after';
+        };
         row.addEventListener('dragover', (e) => {
-          if (e.dataTransfer?.types.includes('text/uri-list')) e.preventDefault();
+          if (dragging) {
+            clearIndicator();
+            if (dragging !== f && sameSortGroup(dragging, f)) {
+              e.preventDefault();
+              indicator = row;
+              row.dataset.insert = position(e);
+            }
+            return;
+          }
+          if (e.dataTransfer?.types.includes('text/uri-list')) {
+            e.preventDefault();
+            row.setAttribute('data-drop-target', '');
+          }
+        });
+        row.addEventListener('dragleave', (e) => {
+          if (!row.contains(e.relatedTarget as Node | null)) {
+            row.removeAttribute('data-drop-target');
+            if (indicator === row) clearIndicator();
+          }
         });
         row.addEventListener('drop', (e) => {
           e.preventDefault();
+          row.removeAttribute('data-drop-target');
+          if (dragging) {
+            const source = dragging;
+            dragging = null;
+            clearIndicator();
+            if (source !== f && sameSortGroup(source, f)) {
+              const change = {
+                type: 'reorder',
+                id: source.id,
+                target: f.id,
+                position: position(e),
+              } as const;
+              run(() => mutate(change, id));
+            }
+            return;
+          }
           const href = e.dataTransfer?.getData('text/uri-list')?.split('\n')[0];
           const url = href && validChatUrl(href, getScope().route);
           const chatId = url && extractConversationIdFromHref(url);
@@ -458,6 +556,7 @@ export function createSidebar(
   chrome.storage.onChanged.addListener(changed);
   signal.addEventListener('abort', () => {
     if (chrome.runtime?.id) chrome.storage.onChanged.removeListener(changed);
+    syncFiledRows(null);
     s.el.remove();
   });
   return {
@@ -468,11 +567,10 @@ export function createSidebar(
         s.el.remove();
         return;
       }
-      const chats = container.querySelector(
-        'conversations-list,[data-test-id="conversations-list"],.chat-history-list',
-      );
+      const chats = allList(container);
+      if (loaded === context()) syncFiledRows(chats);
       const anchor =
-        container.querySelector('expandable-section[data-test-id="chats-expandable-section"]') ??
+        container.querySelector(allSectionSelector) ??
         chats?.closest('expandable-section') ??
         chats ??
         container.querySelectorAll('mat-nav-list')[1];
