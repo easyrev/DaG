@@ -20,11 +20,13 @@ import {
   validChatUrl,
 } from './gemini';
 import { conversationKeys, extractConversationIdFromHref } from './identity';
+import { attachTitleTooltip } from './title-tooltip';
 import { button, dialog, icon, menu, node, notice, run, saveFile, surface } from './ui';
 type Pending = {
   scope: string;
   folder: string;
   from: string;
+  known?: string[];
   sent: boolean;
   prompt?: string;
   created: number;
@@ -36,6 +38,7 @@ export function createSidebar(
   recoverDrafts?: () => Promise<void>,
 ) {
   const s = surface('folders');
+  const titleTip = attachTitleTooltip(s.root, signal);
   let state = emptyFolders(),
     loaded = '',
     ticket = 0,
@@ -466,14 +469,23 @@ export function createSidebar(
     pending = value;
     return request('pending', { value });
   }
+  let lastComposerText = '';
+  const normalizePrompt = (text: string) =>
+    text
+      .replace(/\u200b/g, '')
+      .trim()
+      .replace(/\s+/g, ' ');
   async function begin(folder: string) {
     const id = context();
     if (!document.querySelector(newSelector))
       throw new Error(uiText('Expand the Gemini sidebar first', '请先展开 Gemini 侧栏'));
+    const known = [...nativeChats(getScope().route).keys()];
+    lastComposerText = '';
     await setPending({
       scope: id,
       folder,
       from: currentId() ?? '',
+      known,
       sent: false,
       created: Date.now(),
     });
@@ -487,22 +499,61 @@ export function createSidebar(
       ),
     );
   }
-  function markSend() {
+  function markSend(allowEmpty = false) {
     if (!pending || pending.scope !== context() || !newChat()) return;
-    const value = composerText(editor()).trim().replace(/\s+/g, ' ');
-    if (value) void setPending({ ...pending, sent: true, prompt: hashString(value) });
+    const live = normalizePrompt(composerText(editor()));
+    const value = live || lastComposerText;
+    if (value) {
+      lastComposerText = '';
+      void setPending({ ...pending, sent: true, prompt: hashString(value) });
+    } else if (allowEmpty && !pending.sent) {
+      void setPending({ ...pending, sent: true });
+    }
   }
+  document.addEventListener(
+    'input',
+    (e) => {
+      if (!pending || pending.sent || !newChat()) return;
+      const ed = editor();
+      if (!ed || !ed.contains(e.target as Node)) return;
+      const value = normalizePrompt(composerText(ed));
+      if (value) lastComposerText = value;
+    },
+    { capture: true, signal },
+  );
+  window.addEventListener(
+    'pointerdown',
+    (e) => {
+      const el = e.target;
+      if (!(el instanceof Element)) return;
+      const sendBtn = el.closest<HTMLButtonElement>(sendSelector);
+      if (sendBtn && !sendBtn.disabled && sendBtn.getAttribute('aria-disabled') !== 'true') {
+        markSend(true);
+      }
+    },
+    { capture: true, signal },
+  );
   window.addEventListener(
     'click',
     (e) => {
       const el = e.target;
       if (!(el instanceof Element)) return;
-      if (el.closest(sendSelector)) {
-        markSend();
+      const sendBtn = el.closest<HTMLButtonElement>(sendSelector);
+      if (sendBtn) {
+        if (!sendBtn.disabled && sendBtn.getAttribute('aria-disabled') !== 'true') markSend(true);
         return;
       }
-      if (e.isTrusted && el.closest(sideSelector) && el.closest('a,button') && pending)
-        void setPending(null);
+      if (e.isTrusted && el.closest(sideSelector) && pending) {
+        const navLink = el.closest<HTMLAnchorElement>('a[href]');
+        if (
+          navLink &&
+          !navLink.matches(newSelector) &&
+          !navLink.closest('[data-test-id="new-chat-button"]')
+        ) {
+          lastComposerText = '';
+          void setPending(null);
+        }
+      }
     },
     { capture: true, signal },
   );
@@ -513,6 +564,7 @@ export function createSidebar(
         e.key === 'Enter' &&
         !e.shiftKey &&
         !e.isComposing &&
+        e.keyCode !== 229 &&
         editor()?.contains(e.target as Node)
       )
         markSend();
@@ -522,7 +574,7 @@ export function createSidebar(
   window.addEventListener(
     'submit',
     (e) => {
-      if (e.target instanceof Element && e.target.contains(editor() ?? null)) markSend();
+      if (e.target instanceof Element && e.target.contains(editor() ?? null)) markSend(true);
     },
     { capture: true, signal },
   );
@@ -541,12 +593,17 @@ export function createSidebar(
     if (!pending || busy || pending.scope !== context() || !pending.sent) return;
     const ref = currentRef(getScope().route);
     if (!ref || ref.conversationId === pending.from) return;
+    if (pending.known?.includes(ref.conversationId)) return;
     const first = document.querySelector<HTMLElement>(questionSelector);
-    if (!first || hashString(questionText(first).replace(/\s+/g, ' ')) !== pending.prompt) return;
+    if (!first) return;
+    if (pending.prompt && hashString(normalizePrompt(questionText(first))) !== pending.prompt)
+      return;
     busy = true;
     const item = pending;
+    const folderName = state.folders.find((f) => f.id === item.folder)?.name ?? '';
     void mutate({ type: 'place', folder: item.folder, ref }, item.scope)
       .then(() => {
+        if (folderName) notice(uiText(`Added to “${folderName}”`, `已加入「${folderName}」`));
         if (pending === item) return setPending(null);
       })
       .catch((e) => {
@@ -596,6 +653,7 @@ export function createSidebar(
     );
   }
   function render() {
+    titleTip.hide();
     filedIds = new Set(
       Object.values(state.folderContents).flatMap((refs) => refs.flatMap(conversationKeys)),
     );
@@ -702,7 +760,7 @@ export function createSidebar(
     if (!failure)
       for (const { folder: f, depth } of folderTree(state)) {
         const row = node('div', 'row folder-row');
-        row.style.paddingInlineStart = Math.min(depth, 5) * 14 + 'px';
+        row.style.paddingInlineStart = Math.min(depth, 5) * 10 + 'px';
         const items = state.folderContents[f.id] ?? [];
         const expanded = f.isExpanded !== false;
         const toggle = button(
@@ -797,7 +855,7 @@ export function createSidebar(
         contents.append(row);
         if (!expanded || !items.length) continue;
         const branch = node('div', 'folder-branch');
-        branch.style.marginInlineStart = Math.min(depth, 5) * 14 + 17 + 'px';
+        branch.style.marginInlineStart = Math.min(depth, 5) * 10 + 13 + 'px';
         for (const ref of items) {
           const item = node('div', 'row chat-row');
           item.dataset.chatId = ref.conversationId;
@@ -810,6 +868,7 @@ export function createSidebar(
               cls: 'grow filed',
             },
           );
+          link.removeAttribute('title');
           if (isCurrent) link.setAttribute('aria-current', 'page');
           const act = button(uiText('Add to folder', '加入文件夹'), () => selectFolder(ref), {
             icon: 'more',

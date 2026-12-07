@@ -4,6 +4,7 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
     "strict": true,
     "resolveJsonModule": true,
     "allowImportingTsExtensions": true,
@@ -11,5 +12,5 @@
     "types": ["chrome", "vite/client"],
     "noEmit": true
   },
-  "include": ["src/pages/dag/**/*.ts", "tests/**/*.ts", "vite.config.dag.ts"]
+  "include": ["src/pages/dag/**/*.ts", "src/pages/dag/**/*.tsx", "tests/**/*.ts", "tests/**/*.tsx", "vite.config.dag.ts"]
 }

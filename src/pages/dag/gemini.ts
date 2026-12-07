@@ -11,7 +11,7 @@ const answerSelector =
 export const editorSelector =
   '[data-test-id="prompt-input"][contenteditable="true"],.ql-editor[contenteditable="true"],[data-testid="chat-input"][contenteditable="true"],rich-textarea [role="textbox"][contenteditable="true"],.input-area textarea';
 export const sendSelector =
-  '[data-test-id="send-button-container"] button:has(mat-icon[fonticon="arrow_upward"]),[data-test-id="send-button"],button.send-button,button[aria-label="Send message"],button[aria-label="发送消息"]';
+  '.send-button button,.send-button-container button,[data-test-id="send-button-container"] button:has(mat-icon[fonticon="arrow_upward"]),[data-test-id="send-button"],button.send-button,button[aria-label="Send message"],button[aria-label="发送消息"],button[aria-label="发送"],button[aria-label="提交"]';
 export const stopSelector =
   '[data-test-id="stop-response-button"],[data-test-id="stop-button"],button.stop,[aria-label="Stop response"],[aria-label="停止回答"]';
 export const newSelector =
@@ -20,7 +20,7 @@ export const modelSelector =
   '[data-test-id="bard-mode-menu-button"],[data-test-id="model-selector"],button.input-area-switch';
 export const sharedPage = () => /^\/(?:u\/\d+\/)?share\//.test(location.pathname);
 export const chatPage = () => /^\/(?:u\/\d+\/)?(?:app|gem)(?:\/|$)/.test(location.pathname);
-export const newChat = () => /^\/(?:u\/\d+\/)?app\/?$/.test(location.pathname);
+export const newChat = () => /^\/(?:u\/\d+\/)?(?:app\/?)?$/.test(location.pathname);
 export function editor() {
   return [...document.querySelectorAll<HTMLElement>(editorSelector)].find(
     (e) =>

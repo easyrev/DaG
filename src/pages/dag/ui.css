@@ -133,8 +133,9 @@ button svg {
 .row {
   position: relative;
   min-height: 34px;
+  min-width: 0;
+  max-width: 100%;
   border-radius: 8px;
-  padding-inline-end: 4px;
   transition: background-color 140ms ease;
 }
 
@@ -190,7 +191,16 @@ button svg {
 
 /* ── Left Sidebar Folders ── */
 
+:host([data-dag-ui='folders']) {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
 .folder-area {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   font-family: 'Google Sans Flex', 'Google Sans', 'PingFang SC', system-ui, sans-serif;
 }
 
@@ -255,9 +265,11 @@ button svg {
 
 .folder-contents {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   padding-inline: 8px;
   margin-top: 2px;
+  min-width: 0;
 }
 
 .folder-area > .icon {
@@ -374,13 +386,28 @@ button svg {
   opacity: 0;
 }
 
+.folder-toggle .truncate,
+.filed .truncate {
+  flex: 1;
+  min-width: 0;
+}
+
+.folder-row:has(.folder-count) .folder-toggle {
+  padding-inline-end: 26px;
+}
+
 .row .reveal {
+  position: absolute;
+  inset-inline-end: 4px;
+  inset-block: 0;
+  margin-block: auto;
+  z-index: 1;
   opacity: 0;
+  pointer-events: none;
   width: 24px;
   height: 24px;
   padding: 4px;
   border-radius: 6px;
-  position: relative;
   color: var(--sub);
 }
 
@@ -393,14 +420,22 @@ button svg {
 .row:focus-within .reveal,
 .row:has(:popover-open) .reveal {
   opacity: 1;
+  pointer-events: auto;
+}
+
+.chat-row:is(:hover, :focus-within, :has(:popover-open)) .filed .truncate,
+.folder-row:is(:hover, :focus-within, :has(:popover-open)) .folder-toggle .truncate {
+  mask-image: linear-gradient(to right, #000 calc(100% - 34px), transparent calc(100% - 8px));
 }
 
 .folder-branch {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   border-inline-start: 1px solid var(--line);
-  padding-inline-start: 10px;
+  padding-inline-start: 6px;
   margin-block: 2px 4px;
+  min-width: 0;
 }
 
 .chat-row {
@@ -421,6 +456,25 @@ button svg {
 .filed:hover:not(:disabled),
 .filed:focus-visible {
   background: transparent;
+}
+
+.title-tip[popover] {
+  position: fixed;
+  margin: 0;
+  inset: auto;
+  max-width: 300px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper-glass);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
+  font-size: 12.5px;
+  line-height: 1.45;
+  word-break: break-word;
+  white-space: normal;
+  pointer-events: none;
+  backdrop-filter: blur(10px);
 }
 
 .folder-empty {

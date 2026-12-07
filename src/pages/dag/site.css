@@ -62,7 +62,8 @@
 }
 
 /* Click-to-copy math formulas */
-:is(.math-inline, .math-block, .math-display, [data-math]):not([data-dag-formula-ignored]) {
+:root:not([data-dag-formula-off])
+  :is(.math-inline, .math-block, .math-display, [data-math]):not([data-dag-formula-ignored]) {
   cursor: pointer;
   border-radius: 6px;
   transition:
@@ -70,12 +71,13 @@
     box-shadow 140ms ease;
 }
 
-:is(.math-inline, .math-block, .math-display, [data-math]):not([data-dag-formula-ignored]):hover {
+:root:not([data-dag-formula-off])
+  :is(.math-inline, .math-block, .math-display, [data-math]):not([data-dag-formula-ignored]):hover {
   background-color: light-dark(rgb(26 115 232 / 8%), rgb(138 180 248 / 12%));
   box-shadow: 0 0 0 1px light-dark(rgb(26 115 232 / 22%), rgb(138 180 248 / 28%));
 }
 
-.katex:not([data-dag-formula-ignored]) {
+:root:not([data-dag-formula-off]) .katex:not([data-dag-formula-ignored]) {
   cursor: pointer;
   border-radius: 4px;
   transition:
@@ -83,7 +85,7 @@
     box-shadow 140ms ease;
 }
 
-.katex:not([data-dag-formula-ignored]):hover {
+:root:not([data-dag-formula-off]) .katex:not([data-dag-formula-ignored]):hover {
   background-color: light-dark(rgb(26 115 232 / 8%), rgb(138 180 248 / 12%));
   box-shadow: 0 0 0 1px light-dark(rgb(26 115 232 / 22%), rgb(138 180 248 / 28%));
 }

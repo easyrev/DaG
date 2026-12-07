@@ -6,6 +6,27 @@ export async function request<T>(kind: string, args: Record<string, unknown> = {
   return response.value as T;
 }
 
+export type ActiveTabInspection =
+  | { kind: 'connected'; tabId: number }
+  | { kind: 'not-gemini' }
+  | { kind: 'error'; error: string };
+
+export async function inspectActiveTab(): Promise<ActiveTabInspection> {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab?.id === undefined || !tab.url?.startsWith('https://gemini.google.com/')) {
+    return { kind: 'not-gemini' };
+  }
+  try {
+    await request('connect', { tabId: tab.id });
+    return { kind: 'connected', tabId: tab.id };
+  } catch (error) {
+    return {
+      kind: 'error',
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
 export async function activeGeminiTab(): Promise<number> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (tab?.id === undefined || !tab.url?.startsWith('https://gemini.google.com/'))

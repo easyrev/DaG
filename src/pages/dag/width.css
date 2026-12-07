@@ -32,13 +32,13 @@ chat-window-content,
 .chat-container,
 .chat-history-scroll-container,
 infinite-scroller.chat-history {
-  --bard-chat-window-content-width-default: var(--dag-width, 800px) !important;
-  --bard-chat-window-max-width-default: var(--dag-width, 800px) !important;
+  --bard-chat-window-content-width-default: var(--dag-width, 830px) !important;
+  --bard-chat-window-max-width-default: var(--dag-width, 830px) !important;
 }
 
 .conversation-container {
-  max-width: var(--dag-width, 800px) !important;
-  width: min(100%, var(--dag-width, 800px)) !important;
+  max-width: var(--dag-width, 830px) !important;
+  width: min(100%, var(--dag-width, 830px)) !important;
 }
 
 .enable-extended-and-xl-grid .conversation-container user-query,
@@ -63,8 +63,8 @@ infinite-scroller.chat-history {
   .remy-scheduled-task-confirmation-card-container,
 .enable-extended-and-xl-grid .conversation-container .md-content > :not(#_),
 .enable-extended-and-xl-grid .conversation-container .md-content > * {
-  max-width: var(--dag-width, 800px) !important;
-  width: min(100%, var(--dag-width, 800px)) !important;
+  max-width: var(--dag-width, 830px) !important;
+  width: min(100%, var(--dag-width, 830px)) !important;
 }
 
 .enable-extended-and-xl-grid .conversation-container message-actions {
@@ -98,7 +98,7 @@ section[data-test-id='user-query'] > *,
 section[data-test-id='user-query'] > * > *,
 section[data-test-id='model-response'] > *,
 section[data-test-id='model-response'] > * > * {
-  max-width: var(--dag-width, 800px) !important;
+  max-width: var(--dag-width, 830px) !important;
 }
 
 /* User query containers */
@@ -110,8 +110,8 @@ div[aria-label='User message'],
 article[data-author='user'],
 [data-message-author-role='user'],
 section[data-test-id='user-query'] {
-  max-width: var(--dag-width, 800px) !important;
-  width: min(100%, var(--dag-width, 800px)) !important;
+  max-width: var(--dag-width, 830px) !important;
+  width: min(100%, var(--dag-width, 830px)) !important;
   margin-left: auto !important;
   margin-right: auto !important;
 }
@@ -127,8 +127,8 @@ response-container,
 [data-message-author-role='model'],
 article[data-author='assistant'],
 section[data-test-id='model-response'] {
-  max-width: var(--dag-width, 800px) !important;
-  width: min(100%, var(--dag-width, 800px)) !important;
+  max-width: var(--dag-width, 830px) !important;
+  width: min(100%, var(--dag-width, 830px)) !important;
   margin-left: auto !important;
   margin-right: auto !important;
 }
@@ -143,8 +143,8 @@ table-block .table-content,
 .table-block .table-content,
 .table-block-component,
 .horizontal-scroll-wrapper {
-  max-width: var(--dag-width, 800px) !important;
-  width: min(100%, var(--dag-width, 800px)) !important;
+  max-width: var(--dag-width, 830px) !important;
+  width: min(100%, var(--dag-width, 830px)) !important;
   margin-left: auto !important;
   margin-right: auto !important;
   box-sizing: border-box !important;
@@ -168,8 +168,8 @@ table-block .table-content,
 model-response:has(> .deferred-response-indicator),
 .response-container:has(img[src*='sparkle']),
 main > div:has(img[src*='sparkle']):not(:has(chat-app-side-nav-menu-button)) {
-  max-width: var(--dag-width, 800px) !important;
-  width: min(100%, var(--dag-width, 800px)) !important;
+  max-width: var(--dag-width, 830px) !important;
+  width: min(100%, var(--dag-width, 830px)) !important;
   margin-left: auto !important;
   margin-right: auto !important;
 }
@@ -191,13 +191,13 @@ user-query,
        whenever the slider sits narrower than they are. */
     .conversation-container .md-content > :not(#_),
     .conversation-container .md-content > * {
-  max-width: var(--dag-width, 800px) !important;
+  max-width: var(--dag-width, 830px) !important;
 }
 
 /* Target specific internal containers that might have fixed widths */
 .presented-response-container,
 [data-message-author-role] {
-  max-width: var(--dag-width, 800px) !important;
+  max-width: var(--dag-width, 830px) !important;
 }
 
 /* Extend input-container gradient to match chat width */
@@ -208,8 +208,8 @@ input-container {
 
 input-container .input-area-container,
 input-container input-area-v2 {
-  max-width: var(--dag-width, 800px) !important;
-  width: min(100%, var(--dag-width, 800px)) !important;
+  max-width: var(--dag-width, 830px) !important;
+  width: min(100%, var(--dag-width, 830px)) !important;
   margin-left: auto !important;
   margin-right: auto !important;
 }
@@ -218,14 +218,14 @@ input-container input-area-v2 {
 input-container
   file-drop-indicator
   .overlay-container[data-filedrop-id='chat-window-input-container'] {
-  max-width: var(--dag-width, 800px) !important;
-  width: min(100%, var(--dag-width, 800px)) !important;
+  max-width: var(--dag-width, 830px) !important;
+  width: min(100%, var(--dag-width, 830px)) !important;
   margin-left: auto !important;
   margin-right: auto !important;
 }
 
 /* Specific fix for user bubble background to fit content but respect max-width */
 .user-query-bubble-with-background {
-  max-width: var(--dag-width, 800px) !important;
+  max-width: var(--dag-width, 830px) !important;
   width: fit-content !important;
 }

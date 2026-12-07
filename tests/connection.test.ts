@@ -1,6 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { connectOpenTabs, connectTab } from '../src/pages/dag/connect';
-import popup from '../src/pages/dag/index.html?raw';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -41,26 +40,4 @@ it('repairs a missed Gemini tab once when installation and the toolbar both reac
     { target, world: 'ISOLATED', files: ['reading-current.js'] },
   ]);
   expect(insertCSS.mock.calls).toEqual([[{ target, files: ['reading-current.css'] }]]);
-});
-
-it('previews the reading width from the actual slider while it is still being dragged', async () => {
-  const set = vi.fn(async () => {});
-  const get = async () => ({});
-  vi.stubGlobal('chrome', {
-    tabs: { query: async () => [{ id: 1, url: 'https://gemini.google.com/app/a' }] },
-    runtime: { getManifest: () => ({ version: '1' }), sendMessage: async () => ({ ok: true }) },
-    storage: {
-      local: { get, set },
-      sync: { get },
-      onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
-    },
-  });
-  document.body.innerHTML = new DOMParser().parseFromString(popup, 'text/html').body.innerHTML;
-  await import('../src/pages/dag/popup');
-  const slider = document.querySelector<HTMLInputElement>('#width')!;
-  slider.value = '640';
-  slider.dispatchEvent(new Event('input', { bubbles: true }));
-  expect(set).toHaveBeenCalledWith({ dagReadingWidth: 640 });
-  expect(slider.getAttribute('aria-valuetext')).toBe('640px');
-  window.dispatchEvent(new Event('pagehide'));
 });

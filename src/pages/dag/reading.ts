@@ -1,5 +1,5 @@
 export const readingControls = {
-  width: { key: 'dagReadingWidth', min: 480, max: 1360, initial: 800, step: 10, unit: 'px' },
+  width: { key: 'dagReadingWidth', min: 480, max: 1360, initial: 830, step: 10, unit: 'px' },
   body: { key: 'dagBodySize', min: 12, max: 24, initial: 16, step: 1, unit: 'px' },
   line: { key: 'dagLineHeight', min: 120, max: 220, initial: 160, step: 5, unit: '%' },
   heading: { key: 'dagHeadingScale', min: 100, max: 175, initial: 125, step: 5, unit: '%' },

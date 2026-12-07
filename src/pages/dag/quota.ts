@@ -34,9 +34,10 @@ function parseMeter(percent: string): { width: number; level: 'normal' | 'warn' 
 
 export function usageRoot(doc: Document = document) {
   const block = doc.querySelector('[data-testid="current-usage"],[data-testid="weekly-usage"]');
-  return (
-    block?.closest('section') ?? doc.querySelector('usage-metrics-window,.usage-metrics-container')
-  );
+  if (block) {
+    return block.closest('section') ?? block.closest('ul') ?? block.parentElement;
+  }
+  return doc.querySelector('usage-metrics-window,.usage-metrics-container');
 }
 
 export function readUsage(root: Element) {
@@ -56,7 +57,7 @@ export function readUsage(root: Element) {
         : number;
     const detail =
       block.querySelector('[class*="reset-time"]')?.textContent ??
-      [...block.querySelectorAll('span')].find(
+      [...block.querySelectorAll('span,p,div')].find(
         (el) => !el.children.length && /resets?|重置|重設/i.test(el.textContent ?? ''),
       )?.textContent ??
       '';

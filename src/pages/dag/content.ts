@@ -6,6 +6,7 @@ import { accountEmail, scopes, type Profiles } from './account';
 import { directory } from './directory';
 import { draftRecovery } from './draft-recovery';
 import { watchDrafts } from './drafts';
+import { featureDefaults, featureKeys, resolveFeatureFlag, type FeatureKey } from './feature-flags';
 import { watchFormulas } from './formula';
 import { chatPage, sharedPage, turns } from './gemini';
 import { manageModel } from './model';
@@ -26,7 +27,7 @@ let map: Profiles = {},
   prefsReady = false,
   scheduled = 0,
   account: string | null = null;
-const flags = { dagTime: false, dagNotify: false, dagUsage: true };
+const flags: Record<FeatureKey, boolean> = { ...featureDefaults };
 const stopReading = watchReading((s, v) => {
   const props = {
     body: ['--dag-body', v + 'px'],
@@ -49,7 +50,7 @@ const openBatch = () => import('./delete').then((m) => m.batchDelete(liveScope, 
 const sidebar = createSidebar(liveScope, signal, recovery.open);
 const outline = directory(personal, signal);
 const tools = messageTools(personal, signal);
-const formulas = watchFormulas(signal);
+const formulas = watchFormulas(signal, () => flags.dagFormula);
 let diagram: typeof import('./diagrams') | undefined,
   loading = false,
   inline: ReturnType<typeof surface> | undefined;
@@ -102,12 +103,16 @@ function sync() {
   draft();
   model.sync();
   const all = chat || share ? turns() : [];
-  outline(all);
+  outline(all, flags.dagOutline);
   tools(all, flags.dagTime, flags.dagNotify);
-  formulas();
+  document.documentElement.toggleAttribute('data-dag-formula-off', !flags.dagFormula);
+  if (flags.dagFormula) formulas();
   panelActions();
-  if (diagram) diagram.locateDiagrams();
-  else if (
+  if (!flags.dagMermaid) {
+    diagram?.stopDiagrams();
+  } else if (diagram) {
+    diagram.locateDiagrams();
+  } else if (
     !loading &&
     document.querySelector(
       'message-content pre code,.markdown pre code,code-block pre code,section[data-test-id="model-response"] pre code',
@@ -116,7 +121,7 @@ function sync() {
     loading = true;
     void import('./diagrams').then((m) => {
       diagram = m;
-      if (!signal.aborted) m.locateDiagrams();
+      if (!signal.aborted && flags.dagMermaid) m.locateDiagrams();
     });
   }
 }
@@ -189,10 +194,10 @@ const changed = (c: Record<string, chrome.storage.StorageChange>, area: string) 
       settingsChanged.add(languageKey);
       applyLanguage(c[languageKey].newValue);
     }
-    for (const k of Object.keys(flags) as (keyof typeof flags)[])
+    for (const k of featureKeys)
       if (c[k]) {
         settingsChanged.add(k);
-        flags[k] = c[k].newValue ?? k === 'dagUsage';
+        flags[k] = resolveFeatureFlag(k, c[k].newValue);
       }
     if (c.gvAccountProfileMap) {
       settingsChanged.add('map');
@@ -202,19 +207,31 @@ const changed = (c: Record<string, chrome.storage.StorageChange>, area: string) 
   schedule();
 };
 chrome.storage.onChanged.addListener(changed);
-void chrome.storage.local
-  .get([...Object.keys(flags), 'gvAccountProfileMap', languageKey])
-  .then((v) => {
-    if (signal.aborted) return;
-    if (!settingsChanged.has(languageKey)) applyLanguage(v[languageKey]);
-    if (!settingsChanged.has('map')) map = v.gvAccountProfileMap ?? {};
-    for (const k of Object.keys(flags) as (keyof typeof flags)[])
-      if (!settingsChanged.has(k)) flags[k] = v[k] ?? flags[k];
-    prefsReady = true;
-    sync();
-  });
+void chrome.storage.local.get([...featureKeys, 'gvAccountProfileMap', languageKey]).then((v) => {
+  if (signal.aborted) return;
+  if (!settingsChanged.has(languageKey)) applyLanguage(v[languageKey]);
+  if (!settingsChanged.has('map')) map = v.gvAccountProfileMap ?? {};
+  for (const k of featureKeys) if (!settingsChanged.has(k)) flags[k] = resolveFeatureFlag(k, v[k]);
+  prefsReady = true;
+  sync();
+});
 const actions: Record<string, () => unknown> = {
   ping: () => true,
+  status: async () => {
+    const acct = personal();
+    let preferredModel: string | null = null;
+    if (acct) {
+      const key = acct + ':model';
+      const saved = (await chrome.storage.local.get(key))[key] as { label?: string } | undefined;
+      preferredModel = typeof saved?.label === 'string' && saved.label ? saved.label : null;
+    }
+    return {
+      account: accountEmail(document),
+      accountKey: acct,
+      inChat: chatPage(),
+      preferredModel,
+    };
+  },
   export: openExport,
   move: sidebar.moveCurrent,
   remember: model.remember,
@@ -254,6 +271,7 @@ function stop() {
     chrome.storage.onChanged.removeListener(changed);
     chrome.runtime.onMessage.removeListener(listener);
   }
+  document.documentElement.removeAttribute('data-dag-formula-off');
   inline?.el.remove();
   diagram?.stopDiagrams();
 }

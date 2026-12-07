@@ -133,7 +133,16 @@ export function directory(account: () => string | null, signal: AbortSignal) {
     CSS.highlights.delete(hi);
     view.el.remove();
   });
-  return (all: Turn[]) => {
+  return (all: Turn[], enabled = true) => {
+    if (!enabled) {
+      jump++;
+      clearTimeout(hiTimer);
+      cancelAnimationFrame(frame);
+      frame = 0;
+      CSS.highlights.delete(hi);
+      view.el.remove();
+      return;
+    }
     const next = storageKey();
     if (key !== next || route !== location.pathname) {
       key = next;

@@ -203,6 +203,53 @@ it.each(['click', 'Enter'])(
     expect(pending).toBeNull();
   },
 );
+it('files a new chat when sending via parent .send-button in Chinese UI and keeps pending across sidebar toggle clicks', async () => {
+  const { createSidebar } = await import('../src/pages/dag/sidebar');
+  const scope = scopes('/app', 'a@example.org', {}, false);
+  const key = scope.folder!;
+  store[key] = applyFolderChange(emptyFolders(), {
+    type: 'create',
+    id: 'f',
+    name: '研究',
+    parent: null,
+  });
+  document.body.innerHTML =
+    '<bard-sidenav><side-navigation-content><button aria-label="收起侧栏"></button><div data-test-id="new-chat-button"><a aria-label="发起新对话" href="/app"></a></div><conversations-list></conversations-list></side-navigation-content></bard-sidenav><div class="ql-editor" contenteditable="true"><p>中文发送测试</p></div><gem-button class="send-button has-input submit"><button aria-label="发送"><mat-icon fonticon="arrow_upward"></mat-icon></button></gem-button>';
+  document.querySelector('a')!.onclick = (e) => e.preventDefault();
+  const sidebar = createSidebar(() => scope, controller.signal);
+  sidebar.sync();
+  await settle();
+  await settle();
+  const root = document.querySelector('dag-folders')!.shadowRoot!;
+  root.querySelector<HTMLButtonElement>('[aria-label="研究的操作"]')!.click();
+  root.querySelector<HTMLButtonElement>('[aria-label="在这里开新对话"]')!.click();
+  await settle();
+  await settle();
+
+  // Clicking a non-navigation sidebar button (e.g., collapse sidebar) must not cancel pending.
+  document.querySelector<HTMLButtonElement>('button[aria-label="收起侧栏"]')!.click();
+  await settle();
+
+  // Clicking Gemini's .send-button child button (with Chinese aria-label="发送") must mark send.
+  document.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click();
+  await settle();
+
+  history.pushState(null, '', '/app/cn-new');
+  const question = document.createElement('user-query');
+  question.innerHTML = '<span class="query-text-line">中文发送测试</span>';
+  document.body.append(question);
+  document.querySelector('conversations-list')!.innerHTML = '<a href="/app/cn-new">中文新对话</a>';
+  sidebar.sync();
+  await settle();
+  await settle();
+  await settle();
+
+  expect((store[key] as ReturnType<typeof emptyFolders>).folderContents.f[0]).toMatchObject({
+    conversationId: 'cn-new',
+    title: '中文新对话',
+  });
+  expect(pending).toBeNull();
+});
 it('selects a saved native model ID on a new chat and verifies the site-selected ID', async () => {
   const { manageModel } = await import('../src/pages/dag/model');
   const key = 'dag:acct:a:model';

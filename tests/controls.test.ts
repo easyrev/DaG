@@ -34,7 +34,7 @@ describe('personal controls', () => {
     listener({ dagHeadingScale: { newValue: 155 } }, 'local');
     resolve({ dagBodySize: 18, dagReadingWidth: 'bad' });
     await snapshot;
-    expect(values).toEqual({ heading: 155, body: 18, width: 800, line: 160 });
+    expect(values).toEqual({ heading: 155, body: 18, width: 830, line: 160 });
     expect(readingValue('heading', undefined)).toBe(125);
     off();
   });
@@ -98,13 +98,23 @@ describe('personal controls', () => {
     expect(rowTrigger(link)).toBeNull();
   });
   it('only publishes quota values actually present in the official panel', async () => {
-    const { readUsage } = await import('../src/pages/dag/quota');
+    const { readUsage, usageRoot } = await import('../src/pages/dag/quota');
     const root = document.createElement('div');
     root.innerHTML =
       '<div class="gxu-currently">85% <span class="reset-time">重置于 17:00</span></div><div class="gxu-weekly">加载中</div>';
     expect(readUsage(root)).toEqual({
       daily: { percent: '85%', detail: '重置于 17:00' },
       weekly: null,
+    });
+
+    // React /usage layout wraps current & weekly metrics in a <ul> without a <section> ancestor.
+    document.body.innerHTML =
+      '<div><ul><li data-testid="current-usage"><strong>8% used</strong><span>Resets at 2:53 PM</span></li><li data-testid="weekly-usage"><strong>0% used</strong><span>Resets Dec 7 at 9:53 PM</span></li></ul></div>';
+    const found = usageRoot(document);
+    expect(found?.tagName).toBe('UL');
+    expect(readUsage(found!)).toEqual({
+      daily: { percent: '已用 8%', detail: 'Resets at 2:53 PM' },
+      weekly: { percent: '已用 0%', detail: 'Resets Dec 7 at 9:53 PM' },
     });
   });
 });

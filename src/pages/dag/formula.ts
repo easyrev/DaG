@@ -136,10 +136,11 @@ export function markFormulaArrows(root: ParentNode = document): void {
   }
 }
 
-export function watchFormulas(signal: AbortSignal) {
+export function watchFormulas(signal: AbortSignal, isEnabled: () => boolean = () => true) {
   document.addEventListener(
     'click',
     (e) => {
+      if (!isEnabled()) return;
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey) return;
       if (window.getSelection()?.toString().trim()) return;
       const target = e.target;
