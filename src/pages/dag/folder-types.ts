@@ -1,19 +1,12 @@
-/**
- * Shared folder storage and import/export schema.
- * Persisted IDs are opaque strings, including legacy and imported IDs.
- * Normalize conversation identities only at the routing/identity boundary.
- */
 export interface Folder {
   id: string;
   name: string;
   parentId: string | null;
   isExpanded: boolean;
   pinned?: boolean;
-  color?: string;
   sortIndex?: number;
   createdAt: number;
   updatedAt: number;
-  instructions?: string; // Legacy exchange metadata
 }
 
 export interface ConversationReference {
@@ -21,13 +14,8 @@ export interface ConversationReference {
   title: string;
   url: string;
   addedAt: number;
-  lastOpenedAt?: number; // Timestamp when the conversation was last opened
-  lastTurnAt?: number; // Latest known real conversation turn time, never a view/open time
-  updatedAt?: number; // Timestamp when the reference was last updated (e.g., renamed)
-  isGem?: boolean;
-  gemId?: string;
-  starred?: boolean; // Whether this conversation is starred in the folder
-  customTitle?: boolean; // Whether title was manually renamed in folder (don't auto-sync from native)
+  updatedAt?: number;
+  customTitle?: boolean;
   sortIndex?: number;
 }
 

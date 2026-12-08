@@ -1,18 +1,22 @@
 import { uiText } from './locale';
 import { notice } from './ui';
 
-const MATH_SELECTOR = '[data-math],.math-block,.math-display,.math-inline,.katex-display,.katex';
-const DISPLAY_SELECTOR = '.math-block,.math-display,.katex-display';
-const EDITABLE_SELECTOR = 'input,textarea,[contenteditable="true"],.ql-editor';
-const IGNORED_ATTR = 'data-dag-formula-ignored';
+const FORMULA_CANDIDATE =
+  '[data-math],.math-block,.math-display,.math-inline,.katex-display,.katex';
+const BLOCK_MATH = '.math-block,.math-display,.katex-display';
+const COMPOSER_ZONE = 'input,textarea,[contenteditable="true"],.ql-editor,[data-dag-ui]';
+const DECORATIVE_ATTR = 'data-dag-formula-ignored';
 
-// Gemini renders prose arrows as inline data-math elements. Treat an arrow-only
-// token as presentation while formulas containing operands remain copyable.
-const ARROW_COMMANDS = new Set([
-  '\\leftarrow',
-  '\\gets',
-  '\\rightarrow',
+const STANDALONE_ARROW_TEX = new Set([
   '\\to',
+  '\\gets',
+  '\\iff',
+  '\\implies',
+  '\\impliedby',
+  '\\mapsto',
+  '\\longmapsto',
+  '\\leftarrow',
+  '\\rightarrow',
   '\\leftrightarrow',
   '\\Leftarrow',
   '\\Rightarrow',
@@ -23,8 +27,6 @@ const ARROW_COMMANDS = new Set([
   '\\Longleftarrow',
   '\\Longrightarrow',
   '\\Longleftrightarrow',
-  '\\mapsto',
-  '\\longmapsto',
   '\\hookleftarrow',
   '\\hookrightarrow',
   '\\leftharpoonup',
@@ -43,120 +45,109 @@ const ARROW_COMMANDS = new Set([
   '\\searrow',
   '\\swarrow',
   '\\nwarrow',
-  '\\implies',
-  '\\impliedby',
-  '\\iff',
 ]);
-const ARROW_GLYPH = /^[\u2190-\u21ff\u27f0-\u27ff\u2900-\u297f]$/u;
-const EXTENSIBLE_ARROW =
+
+const UNICODE_SINGLE_ARROW = /^[\u2190-\u21ff\u27f0-\u27ff\u2900-\u297f]$/u;
+const LABELED_ARROW_TEX =
   /^\\x(?:left|right|leftright)arrow(?:\[[^\]]*\])?\{(?:[^{}]|\{[^{}]*\})*\}$/;
 
-export function isPresentationalArrow(el: HTMLElement, latex: string): boolean {
-  if (!el.closest('.math-inline') || isDisplayFormula(el)) return false;
-  const trimmed = latex.trim();
-  return ARROW_COMMANDS.has(trimmed) || ARROW_GLYPH.test(trimmed) || EXTENSIBLE_ARROW.test(trimmed);
+export function isDisplayFormula(node: HTMLElement): boolean {
+  return Boolean(node.closest(BLOCK_MATH) || node.querySelector('math[display="block"]'));
 }
 
-export function isDisplayFormula(el: HTMLElement): boolean {
-  if (el.closest(DISPLAY_SELECTOR)) return true;
-  return !!el.querySelector('math[display="block"]');
+export function isPresentationalArrow(node: HTMLElement, tex: string): boolean {
+  if (!node.closest('.math-inline') || isDisplayFormula(node)) return false;
+  const token = tex.trim();
+  return (
+    STANDALONE_ARROW_TEX.has(token) ||
+    UNICODE_SINGLE_ARROW.test(token) ||
+    LABELED_ARROW_TEX.test(token)
+  );
 }
 
-export function findFormulaElement(target: Element): HTMLElement | null {
-  if (target.closest(EDITABLE_SELECTOR) || target.closest('[data-dag-ui]')) return null;
-
-  const direct = target.closest<HTMLElement>('[data-math]');
-  if (direct) return direct;
-
-  const container = target.closest<HTMLElement>('.math-inline,.math-block,.math-display');
-  if (container) return container.querySelector<HTMLElement>('[data-math]') ?? container;
-
-  const display = target.closest<HTMLElement>('.katex-display');
-  if (display) return display;
-
-  const katex = target.closest<HTMLElement>('.katex');
-  if (katex) return katex.closest<HTMLElement>('.katex-display') ?? katex;
-
-  return null;
+export function findFormulaElement(origin: Element): HTMLElement | null {
+  if (origin.closest(COMPOSER_ZONE)) return null;
+  const withAttr = origin.closest<HTMLElement>('[data-math]');
+  if (withAttr) return withAttr;
+  const wrapper = origin.closest<HTMLElement>('.math-inline,.math-block,.math-display');
+  if (wrapper) return wrapper.querySelector<HTMLElement>('[data-math]') ?? wrapper;
+  return (
+    origin.closest<HTMLElement>('.katex-display') ?? origin.closest<HTMLElement>('.katex') ?? null
+  );
 }
 
-export function extractFormulaLatex(el: HTMLElement): string | null {
-  const dataMath =
-    el.getAttribute('data-math') ??
-    el.closest<HTMLElement>('[data-math]')?.getAttribute('data-math') ??
-    el.querySelector<HTMLElement>('[data-math]')?.getAttribute('data-math');
-  if (dataMath?.trim()) return dataMath.trim();
+export function extractFormulaLatex(node: HTMLElement): string | null {
+  const attrSource =
+    node.getAttribute('data-math') ??
+    node.closest<HTMLElement>('[data-math]')?.getAttribute('data-math') ??
+    node.querySelector<HTMLElement>('[data-math]')?.getAttribute('data-math');
+  if (attrSource?.trim()) return attrSource.trim();
 
-  const tex =
-    el.querySelector('annotation[encoding="application/x-tex"]')?.textContent ??
-    el.querySelector('annotation')?.textContent;
-  return tex?.trim() || null;
+  const annotation =
+    node.querySelector('annotation[encoding="application/x-tex"]') ??
+    node.querySelector('annotation');
+  const raw = annotation?.textContent?.trim();
+  return raw || null;
 }
 
-export function formatFormulaLatex(latex: string, display: boolean): string {
-  const trimmed = latex.trim();
-  if (
-    (trimmed.startsWith('$$') && trimmed.endsWith('$$')) ||
-    (trimmed.startsWith('$') && trimmed.endsWith('$') && trimmed.length > 1) ||
-    (trimmed.startsWith('\\(') && trimmed.endsWith('\\)')) ||
-    (trimmed.startsWith('\\[') && trimmed.endsWith('\\]'))
-  ) {
-    return trimmed;
-  }
-  return display ? `$$${trimmed}$$` : `$${trimmed}$`;
+export function formatFormulaLatex(tex: string, blockMode: boolean): string {
+  const clean = tex.trim();
+  const alreadyWrapped =
+    (clean.startsWith('$$') && clean.endsWith('$$')) ||
+    (clean.startsWith('$') && clean.endsWith('$') && clean.length > 1) ||
+    (clean.startsWith('\\(') && clean.endsWith('\\)')) ||
+    (clean.startsWith('\\[') && clean.endsWith('\\]'));
+  if (alreadyWrapped) return clean;
+  return blockMode ? `$$${clean}$$` : `$${clean}$`;
 }
 
-async function copyText(text: string): Promise<void> {
+async function writeClipboard(content: string): Promise<void> {
   if (navigator.clipboard?.writeText) {
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(content);
       return;
     } catch {
-      /* Fall back to textarea copy when clipboard API is blocked. */
+      /* Fallback to temporary selection copy if Clipboard API rejects. */
     }
   }
-  const area = document.createElement('textarea');
-  area.value = text;
-  area.style.position = 'fixed';
-  area.style.opacity = '0';
-  document.body.append(area);
-  area.select();
-  const ok = document.execCommand('copy');
-  area.remove();
-  if (!ok) throw new Error(uiText('Could not write to the clipboard', '无法写入剪贴板'));
+  const fallback = document.createElement('textarea');
+  fallback.value = content;
+  fallback.style.position = 'fixed';
+  fallback.style.opacity = '0';
+  document.body.append(fallback);
+  fallback.select();
+  const copied = document.execCommand('copy');
+  fallback.remove();
+  if (!copied) throw new Error(uiText('Could not write to the clipboard', '无法写入剪贴板'));
 }
 
-export function markFormulaArrows(root: ParentNode = document): void {
-  for (const el of root.querySelectorAll<HTMLElement>('[data-math]')) {
-    const latex = el.getAttribute('data-math') ?? '';
-    const ignored = isPresentationalArrow(el, latex);
-    el.toggleAttribute(IGNORED_ATTR, ignored);
-    const wrap = el.closest<HTMLElement>('.math-inline');
-    if (wrap) wrap.toggleAttribute(IGNORED_ATTR, ignored);
+export function markFormulaArrows(scopeRoot: ParentNode = document): void {
+  for (const mathNode of scopeRoot.querySelectorAll<HTMLElement>('[data-math]')) {
+    const tex = mathNode.getAttribute('data-math') ?? '';
+    const decorative = isPresentationalArrow(mathNode, tex);
+    mathNode.toggleAttribute(DECORATIVE_ATTR, decorative);
+    mathNode.closest<HTMLElement>('.math-inline')?.toggleAttribute(DECORATIVE_ATTR, decorative);
   }
 }
 
-export function watchFormulas(signal: AbortSignal, isEnabled: () => boolean = () => true) {
+export function watchFormulas(signal: AbortSignal, enabled: () => boolean = () => true) {
   document.addEventListener(
     'click',
-    (e) => {
-      if (!isEnabled()) return;
-      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey) return;
+    (event) => {
+      if (!enabled() || event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (window.getSelection()?.toString().trim()) return;
-      const target = e.target;
-      if (!(target instanceof Element)) return;
-      if (target.closest('a,button')) return;
+      if (!(event.target instanceof Element) || event.target.closest('a,button')) return;
 
-      const mathEl = findFormulaElement(target);
-      if (!mathEl) return;
+      const host = findFormulaElement(event.target);
+      if (!host) return;
+      const tex = extractFormulaLatex(host);
+      if (!tex || isPresentationalArrow(host, tex)) return;
 
-      const latex = extractFormulaLatex(mathEl);
-      if (!latex || isPresentationalArrow(mathEl, latex)) return;
-
-      const formatted = formatFormulaLatex(latex, isDisplayFormula(mathEl));
-      e.preventDefault();
-      e.stopPropagation();
-      void copyText(formatted)
+      const output = formatFormulaLatex(tex, isDisplayFormula(host));
+      event.preventDefault();
+      event.stopPropagation();
+      void writeClipboard(output)
         .then(() => notice(uiText('Formula copied', '已复制公式')))
         .catch((err) =>
           notice(
@@ -168,6 +159,6 @@ export function watchFormulas(signal: AbortSignal, isEnabled: () => boolean = ()
   );
 
   return () => {
-    if (document.querySelector(MATH_SELECTOR)) markFormulaArrows(document);
+    if (document.querySelector(FORMULA_CANDIDATE)) markFormulaArrows(document);
   };
 }

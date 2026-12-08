@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { accountEmail, scopes, hashString } from '../src/pages/dag/account';
 import {
+  FOLDER_EXPORT_FORMAT,
   applyFolderChange,
   decodeFolders,
   emptyFolders,
@@ -16,6 +17,7 @@ import {
   resetMigrationStateForTest,
 } from '../src/pages/dag/buckets';
 import type { FolderData } from '../src/pages/dag/folder-types';
+
 const ref = {
   conversationId: 'c_synthetic',
   url: '/u/2/app/abcdef',
@@ -23,13 +25,13 @@ const ref = {
   customTitle: true,
   addedAt: 100,
 };
+
 const prior: FolderData = {
   folders: [
     {
       id: 'p',
       parentId: null,
       name: '归档',
-      instructions: '旧备份元数据',
       createdAt: 1,
       updatedAt: 2,
       isExpanded: true,
@@ -38,22 +40,36 @@ const prior: FolderData = {
   ],
   folderContents: { p: [ref], c: [] },
 };
+
 afterEach(() => {
   document.body.replaceChildren();
   vi.unstubAllGlobals();
 });
-describe('old folder data', () => {
-  it('round-trips nested folders, unknown reference metadata and compatible exchange version', () => {
+
+describe('folder data and legacy compatibility', () => {
+  it('round-trips nested folders in dag.folders.v1 format and accepts legacy backup JSON', () => {
     const data = {
       ...prior,
       folderContents: { ...prior.folderContents, p: [{ ...ref, future: '字段' }] },
     };
     const payload = exchange(decodeFolders(JSON.stringify(data)));
-    expect(payload.version).toBe('2.3.7');
+    expect(payload.format).toBe(FOLDER_EXPORT_FORMAT);
+    expect(payload.version).toBe('1.0.0');
     const merged = applyFolderChange(emptyFolders(), { type: 'merge', payload });
     expect(merged).toEqual(data);
     expect(applyFolderChange(merged, { type: 'merge', payload })).toEqual(data);
+
+    // One-way import compatibility with legacy external backups.
+    const legacyPayload = {
+      format: 'gemini-voyager.folders.v1',
+      version: '2.3.7',
+      exportedAt: '2026-12-01T00:00:00.000Z',
+      data,
+    };
+    expect(importFolders(legacyPayload)).toEqual(data);
+    expect(() => importFolders({ ...legacyPayload, version: '0.1.0' })).toThrow();
   });
+
   it('moves both route aliases into one folder and retains a custom title', () => {
     const placed = applyFolderChange(prior, {
       type: 'place',
@@ -67,6 +83,7 @@ describe('old folder data', () => {
     expect(removed.folders[0].parentId).toBeNull();
     expect(removed.folderContents.c).toHaveLength(1);
   });
+
   it('handles legacy cycles and rejects unsupported or unsafe imports', () => {
     const cycle = {
       ...prior,
@@ -81,12 +98,14 @@ describe('old folder data', () => {
     ])
       expect(() => importFolders({ ...exchange(prior), data })).toThrow();
     expect(() => importFolders({ ...exchange(prior), platform: 'chatgpt' })).toThrow();
-    expect(() => importFolders({ ...exchange(prior), version: '0.1.0' })).toThrow();
+    expect(() => importFolders({ ...exchange(prior), format: 'unknown.v1' })).toThrow();
   });
-  it('recovers the newest same-scope backup, keeps a damaged primary and never reads another account', async () => {
+
+  it('recovers from dagBackup_ and legacy gvBackup_ slots while isolating accounts', async () => {
     const key = 'dagFolderData:acct:abc',
       [, slot, emergency] = bucketKeys(key),
       other = 'dagFolderData:acct:def';
+    expect(slot.startsWith('dagBackup_')).toBe(true);
     const stored: Record<string, unknown> = {
       [key]: 'bad',
       [slot]: JSON.stringify({ data: emptyFolders(), metadata: { timestamp: 1 } }),
@@ -94,6 +113,19 @@ describe('old folder data', () => {
       [other]: emptyFolders(),
     };
     expect(recoverBucket(key, stored, {})).toEqual(prior);
+    expect(
+      recoverBucket(
+        key,
+        {
+          [key]: 'bad',
+          'gvBackup_dag-folders:acct:abc_primary': JSON.stringify({
+            data: prior,
+            metadata: { timestamp: 5 },
+          }),
+        },
+        {},
+      ),
+    ).toEqual(prior);
     expect(recoverBucket('dagFolderData', stored, {})).toEqual(emptyFolders());
     const local = {
       get: async () => stored,
@@ -110,6 +142,7 @@ describe('old folder data', () => {
     expect(() => recoverBucket(key, { [key]: 'bad' }, {})).toThrow();
     expect(stored[other]).toEqual(emptyFolders());
   });
+
   it('asks for page mirrors only after missing the primary and never drops a newer concurrent write', async () => {
     const key = 'dagFolderData';
     let stored: Record<string, unknown> = {};
@@ -129,6 +162,7 @@ describe('old folder data', () => {
     expect(await transactBucket(key, { [key]: JSON.stringify(prior) })).toEqual(prior);
     expect(stored[key]).toEqual(prior);
   });
+
   it('keeps an existing primary over stale mirrors, even when the primary is empty', () => {
     expect(
       recoverBucket(
@@ -138,6 +172,7 @@ describe('old folder data', () => {
       ),
     ).toEqual(emptyFolders());
   });
+
   it('keys scope by the account control, never an address in a reply, and fences a reused route', () => {
     document.body.innerHTML =
       '<model-response><button aria-label="reply stranger@example.org"></button></model-response><a href="https://accounts.google.com/x" aria-label="Google account (One@example.org)"></a>';
@@ -154,6 +189,7 @@ describe('old folder data', () => {
     expect(scopes('/u/2/app', null, map, true).folder).toBeNull();
     expect(scopes('/app', mail, {}, false).folder).toBe('dagFolderData');
   });
+
   it('migrates legacy per-account folder buckets into dagFolderData when primary is empty', async () => {
     resetMigrationStateForTest();
     const stored: Record<string, unknown> = { 'dagFolderData:acct:abc': prior };

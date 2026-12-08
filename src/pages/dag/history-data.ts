@@ -1,4 +1,4 @@
-// The hNvQHb envelope and turn tuple follow Voyager's history timestamp reader.
+// Decodes turn creation timestamps from Gemini's batchexecute hNvQHb wire frames.
 export const historyRead = 'dag-read-turn-times';
 export const historyReply = 'dag-turn-times';
 export const maxHistoryRows = 4096;
