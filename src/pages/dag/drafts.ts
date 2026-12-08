@@ -169,6 +169,9 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
   function quarantineSubmission(sub: PendingSubmission, announceIfUnconfirmed = false) {
     if (sub.quarantined) return;
     sub.quarantined = true;
+    if (key === sub.key && dirty) {
+      flush(true);
+    }
     if (key === sub.key && last?.at === sub.draft.at && last.writer === sub.draft.writer) {
       last = undefined;
     }
@@ -238,12 +241,20 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     const value = composerText(target);
     if (!norm(value)) return;
     flush();
-    if (!last || last.text !== value) {
+    for (const existing of submissions.values()) {
+      if (existing.key === key && !existing.quarantined && existing.draft.text === value) {
+        // Deduplicate paired send events (e.g. Enter keydown followed by form submit or button click).
+        return;
+      }
+    }
+    let snapshot: Draft | undefined = last;
+    if (!snapshot || snapshot.text !== value) {
       const selection = readSelection(target);
-      last = selection
+      snapshot = selection
         ? { text: value, at: now(), writer, selection }
         : { text: value, at: now(), writer };
-      void write(key, last);
+      last = snapshot;
+      void write(key, snapshot);
     }
     for (const existing of [...submissions.values()]) {
       if (existing.key === key) {
@@ -251,6 +262,7 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
         removeSubmission(existing);
       }
     }
+    last = snapshot;
     const id = crypto.randomUUID();
     const sub: PendingSubmission = {
       id,
@@ -268,7 +280,7 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
           : [],
       ),
       before: new Set(document.querySelectorAll(questionSelector)),
-      draft: last,
+      draft: snapshot,
       timeoutId: window.setTimeout(() => {
         const activeSub = submissions.get(id);
         if (!activeSub) return;
@@ -277,7 +289,7 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
       }, SEND_CONFIRM_TIMEOUT_MS),
     };
     submissions.set(id, sub);
-    void request('draft', { op: 'remember', key, expected: last }).catch(() =>
+    void request('draft', { op: 'remember', key, expected: snapshot }).catch(() =>
       notice(uiText('Could not save the message awaiting confirmation', '待确认的消息暂未保存')),
     );
   }

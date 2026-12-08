@@ -527,4 +527,84 @@ describe('chat drafts', () => {
     expect(remainingActive.length).toBe(24);
     expect(store['dag:acct:a:draft:new-current']).toBeDefined();
   });
+
+  it('preserves a newly typed draft B in the same tab slot when prior send A times out unconfirmed', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
+    const box = document.querySelector<HTMLElement>('.ql-editor')!;
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    sync();
+    await vi.advanceTimersByTimeAsync(10);
+    const firstSlot = sessionStorage.getItem('dag:draft-slot:dag:acct:a')!;
+
+    box.innerHTML = '<p>消息 A</p>';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(200);
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    box.innerHTML = '<p><br></p>';
+
+    // User immediately types unsent draft B while A is still awaiting confirmation.
+    await vi.advanceTimersByTimeAsync(500);
+    box.innerHTML = '<p>紧接着输入的未发送草稿 B</p>';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(6100);
+
+    // Tab stays bound to firstSlot so reloading restores B, while A remains in recovery.
+    expect(sessionStorage.getItem('dag:draft-slot:dag:acct:a')).toBe(firstSlot);
+    expect(store['dag:acct:a:draft:' + firstSlot]).toMatchObject({
+      text: '紧接着输入的未发送草稿 B',
+    });
+    expect(store['dag:acct:a:unconfirmed-drafts']).toMatchObject([{ text: '消息 A' }]);
+
+    controller.abort();
+    controller = new AbortController();
+    document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
+    const reloadedBox = document.querySelector<HTMLElement>('.ql-editor')!;
+    const syncReloaded = watchDrafts(() => 'dag:acct:a', controller.signal);
+    syncReloaded();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(composerText(reloadedBox)).toBe('紧接着输入的未发送草稿 B');
+  });
+
+  it('deduplicates paired Enter keydown and form submit triggers without throwing TypeError and commits promote atomically', async () => {
+    document.body.innerHTML = '<form><div class="input-area"><textarea></textarea></div></form>';
+    const form = document.querySelector('form')!;
+    const box = document.querySelector('textarea')!;
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    sync();
+    await settle();
+
+    box.value = '双重触发测试';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect(() => sync()).not.toThrow();
+
+    // User types follow-up draft before new thread route arrives; promote writes both keys in one set() call.
+    box.value = '路由建立前的后续草稿';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    const setSpy = vi.spyOn(chrome.storage.local, 'set');
+    const q = document.createElement('user-query');
+    q.textContent = '双重触发测试';
+    document.body.append(q);
+    history.pushState(null, '', '/app/promoted-thread');
+    sync();
+    await settle();
+
+    expect(
+      setSpy.mock.calls.some(([arg]) => {
+        const keys = Object.keys(arg as object);
+        return (
+          keys.includes('dag:acct:a:draft:promoted-thread') &&
+          keys.some((k) => k.startsWith('dag:acct:a:draft:new-'))
+        );
+      }),
+    ).toBe(true);
+    expect(store['dag:acct:a:draft:promoted-thread']).toMatchObject({
+      text: '路由建立前的后续草稿',
+    });
+  });
 });

@@ -36,7 +36,7 @@ async function loadOrHydrateIndex(prefix: string): Promise<DraftIndex> {
   return hydrated;
 }
 
-async function updateAndPruneIndex(activeKey: string, next: Draft) {
+export async function syncNewDraftIndex(activeKey: string, next: Draft) {
   const marker = activeKey.indexOf(':draft:new-');
   if (marker < 0) return;
   const prefix = activeKey.slice(0, marker + ':draft:new-'.length);
@@ -82,7 +82,7 @@ export async function saveDraft(key: string, next: Draft, expected?: Draft) {
   // Keep the revision of a cleared draft so an older tab cannot resurrect it.
   await chrome.storage.local.set({ [key]: next });
   if (key.includes(':draft:new-')) {
-    await updateAndPruneIndex(key, next).catch(() => {});
+    await syncNewDraftIndex(key, next).catch(() => {});
   }
   return true;
 }
