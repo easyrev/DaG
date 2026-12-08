@@ -273,4 +273,74 @@ describe('folder data and legacy compatibility', () => {
     expect(document.querySelector(childSelector)?.className).toBe('react-reply-child');
     expect(document.querySelector(grandchildSelector)?.className).toBe('react-reply-grandchild');
   });
+
+  it('matches Task/Remy/Thinking workflow containers in both Angular and React reading-width rules', () => {
+    document.body.innerHTML = `
+      <main>
+        <div class="conversation-container">
+          <user-query>Q</user-query>
+          <remy-processing-state><div class="remy-inner">Step 1</div></remy-processing-state>
+          <thinking-panel><div class="thought-inner">Thinking</div></thinking-panel>
+          <model-response>A</model-response>
+        </div>
+      </main>
+      <div data-chat-scrollport="true">
+        <article>
+          <div data-testid="latest-turn-exchange">
+            <section data-test-id="user-query"><div>Prompt</div></section>
+            <div class="react-task-sibling"><div class="react-task-step">Pushed four bug fixes</div></div>
+            <section data-test-id="model-response">
+              <div><div><div><div class="depth-4-task-trace">Complete</div></div></div></div>
+            </section>
+          </div>
+        </article>
+      </div>
+    `;
+    const reactSiblingSel =
+      "[data-chat-scrollport] article :has(> section[data-test-id='user-query'], > section[data-test-id='model-response']) > :not(section[data-test-id='user-query'], section[data-test-id='model-response'], [data-dag-ui])";
+    const depth4Sel =
+      "section[data-test-id='model-response'] :is(div, section, details):not([popover], [role='tooltip'], [role='menu'], [role='dialog'], :is(source-inline-chip, browse-web-chip, [popover], [role='tooltip'], [role='menu'], [role='dialog']) *)";
+    expect(document.querySelector(reactSiblingSel)?.className).toBe('react-task-sibling');
+    expect(
+      [...document.querySelectorAll(depth4Sel)].some((el) =>
+        el.classList.contains('depth-4-task-trace'),
+      ),
+    ).toBe(true);
+  });
+
+  it('nests a folder inside another folder, auto-expands target, un-nests to root, and blocks cycles', () => {
+    let state = ['A', 'B', 'C'].reduce(
+      (acc, id) => applyFolderChange(acc, { type: 'create', id, name: id, parent: null }),
+      emptyFolders(),
+    );
+    state = applyFolderChange(state, { type: 'expand', id: 'A', value: false });
+    state = applyFolderChange(state, {
+      type: 'reorder',
+      id: 'C',
+      target: 'A',
+      position: 'inside',
+    });
+    const folderA = state.folders.find((f) => f.id === 'A')!;
+    const folderC = state.folders.find((f) => f.id === 'C')!;
+    expect(folderC.parentId).toBe('A');
+    expect(folderA.isExpanded).toBe(true);
+
+    // Block moving ancestor A inside or beside its own descendant C.
+    expect(() =>
+      applyFolderChange(state, { type: 'reorder', id: 'A', target: 'C', position: 'inside' }),
+    ).toThrow();
+    expect(() =>
+      applyFolderChange(state, { type: 'reorder', id: 'A', target: 'C', position: 'after' }),
+    ).toThrow();
+
+    // Un-nest C back to root after B.
+    state = applyFolderChange(state, {
+      type: 'reorder',
+      id: 'C',
+      target: 'B',
+      position: 'after',
+    });
+    expect(state.folders.find((f) => f.id === 'C')!.parentId).toBeNull();
+    expect(folderTree(state).map((n) => n.folder.id)).toEqual(['A', 'B', 'C']);
+  });
 });

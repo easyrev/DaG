@@ -158,6 +158,7 @@ button svg {
 .folder-row[data-insert='after'] {
   box-shadow: inset 0 -2px var(--accent);
 }
+.folder-row[data-insert='inside'],
 .row[data-drop-target] {
   background: var(--accent-soft);
   box-shadow: inset 0 0 0 1.5px var(--accent);

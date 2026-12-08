@@ -3,10 +3,12 @@ import type { FolderData, ConversationReference, Folder } from './folder-types';
 import { conversationKeys, isSameConversation } from './identity';
 import { cutFolderCycles, findCycleRoots } from './tree';
 
+export type FolderDropPosition = 'before' | 'after' | 'inside';
+
 export type FolderChange =
   | { type: 'create'; id: string; name: string; parent: string | null }
   | { type: 'rename'; id: string; name: string }
-  | { type: 'reorder'; id: string; target: string; position: 'before' | 'after' }
+  | { type: 'reorder'; id: string; target: string; position: FolderDropPosition }
   | { type: 'expand'; id: string; value: boolean }
   | { type: 'delete'; id: string }
   | { type: 'place'; folder: string | null; ref: ConversationReference }
@@ -84,6 +86,42 @@ export function sameSortGroup(a: Folder, b: Folder) {
   return (a.parentId ?? null) === (b.parentId ?? null) && !!a.pinned === !!b.pinned;
 }
 
+/**
+ * Checks whether `sourceId` can be moved relative to `targetId` (`before`, `after`, or `inside`)
+ * without introducing a parent cycle or crossing incompatible sibling pin groups.
+ */
+export function canMoveFolder(
+  folders: readonly Folder[],
+  sourceId: string,
+  targetId: string,
+  position: FolderDropPosition,
+): boolean {
+  if (sourceId === targetId) return false;
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const source = byId.get(sourceId);
+  const target = byId.get(targetId);
+  if (!source || !target) return false;
+
+  const nextParentId = position === 'inside' ? target.id : (target.parentId ?? null);
+  const visited = new Set<string>();
+  let cursor: string | null = nextParentId;
+  while (cursor) {
+    if (cursor === source.id) return false;
+    if (visited.has(cursor)) break;
+    visited.add(cursor);
+    cursor = byId.get(cursor)?.parentId ?? null;
+  }
+
+  if (
+    position !== 'inside' &&
+    (source.parentId ?? null) === nextParentId &&
+    !!source.pinned !== !!target.pinned
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function compareFolders(a: Folder, b: Folder) {
   return (
     Number(!!b.pinned) - Number(!!a.pinned) ||
@@ -139,13 +177,45 @@ export function applyFolderChange(
       const source = find(change.id);
       const target = find(change.target);
       if (source === target) break;
-      if (!sameSortGroup(source, target))
+      if (!canMoveFolder(data.folders, source.id, target.id, change.position))
         throw new Error(
           uiText(
-            'Only folders at the same level with the same pinned status can be reordered',
-            '只能在同一级别和置顶分组内排序',
+            'Cannot move a folder into itself or an incompatible group',
+            '不能将文件夹移入自身子级或不兼容分组',
           ),
         );
+      if (change.position === 'inside') {
+        if (source.parentId !== target.id) {
+          source.parentId = target.id;
+          source.updatedAt = now;
+        }
+        if (source.pinned) {
+          source.pinned = false;
+          source.updatedAt = now;
+        }
+        if (target.isExpanded === false) {
+          target.isExpanded = true;
+          target.updatedAt = now;
+        }
+        const children = data.folders
+          .filter((f) => f !== source && (f.parentId ?? null) === target.id && !f.pinned)
+          .sort(compareFolders);
+        children.push(source);
+        children.forEach((folder, index) => {
+          if (folder.sortIndex !== index) {
+            folder.sortIndex = index;
+            folder.updatedAt = now;
+          }
+        });
+        break;
+      }
+      const nextParent = target.parentId ?? null;
+      if ((source.parentId ?? null) !== nextParent || !!source.pinned !== !!target.pinned) {
+        source.parentId = nextParent;
+        if (target.pinned) source.pinned = true;
+        else delete source.pinned;
+        source.updatedAt = now;
+      }
       const siblings = data.folders
         .filter((f) => f !== source && sameSortGroup(f, target))
         .sort(compareFolders);

@@ -1,8 +1,11 @@
-/* DaG reading width rules for Gemini Web (Angular & React turn layouts). */
+/* DaG reading width rules for Gemini Web (Angular, React & Task/Thinking workflow layouts). */
 
 :is(.content-wrapper, .main-content, .content-container, [role='main']):has(
   chat-window,
-  .conversation-container
+  .conversation-container,
+  remy-processing-state,
+  thinking-panel,
+  model-thoughts
 ) {
   max-width: none !important;
 }
@@ -26,13 +29,22 @@
   .enable-luminous-content-width-update,
   .chat-container,
   .chat-history-scroll-container,
-  infinite-scroller.chat-history
+  infinite-scroller.chat-history,
+  [data-chat-scrollport]
 ) {
   --bard-chat-window-content-width-default: var(--dag-width, 830px) !important;
   --bard-chat-window-max-width-default: var(--dag-width, 830px) !important;
 }
 
-main > div:has(user-query, model-response, .conversation-container),
+main
+  > div:has(
+    user-query,
+    model-response,
+    .conversation-container,
+    remy-processing-state,
+    thinking-panel,
+    model-thoughts
+  ),
 [data-chat-scrollport] > [role='presentation'],
 [data-chat-scrollport]
   :is(article, article div):has(
@@ -54,8 +66,11 @@ main > div:has(user-query, model-response, .conversation-container),
     .response-container-footer,
     .response-footer,
     message-actions,
+    thinking-panel,
+    model-thoughts,
     thinking-overlay,
     .thoughts-container,
+    .thoughts-content,
     .image-gen-shimmer-placeholder,
     election-info-disclaimer,
     finance-info-disclaimer,
@@ -95,21 +110,60 @@ main > div:has(user-query, model-response, .conversation-container),
   [data-message-author-role='model'],
   article[data-author='assistant'],
   section[data-test-id='model-response'],
+  thinking-panel,
+  model-thoughts,
+  thinking-overlay,
+  .thoughts-container,
+  .thoughts-content,
+  remy-goal-status-footer,
+  remy-processing-state,
+  schedule-annotation,
+  schedule-annotation-v2,
+  .remy-scheduled-task-confirmation-card-container,
+  [data-test-id*='thought'],
+  [data-testid*='thought'],
+  [data-test-id*='thinking'],
+  [data-testid*='thinking'],
+  [data-test-id*='processing'],
+  [data-testid*='processing'],
   model-response:has(> .deferred-response-indicator),
   .response-container:has(img[src*='sparkle']),
   main > div:has(img[src*='sparkle']):not(:has(chat-app-side-nav-menu-button))
-) {
+),
+.conversation-container
+  > :not(user-query, .user-query-container, .user-query-bubble-container, [data-dag-ui]),
+[data-chat-scrollport]
+  article:not(:has(section[data-test-id='user-query'], section[data-test-id='model-response'])),
+[data-chat-scrollport]
+  article
+  :has(> section[data-test-id='user-query'], > section[data-test-id='model-response'])
+  > :not(
+    section[data-test-id='user-query'],
+    section[data-test-id='model-response'],
+    [data-dag-ui]
+  ) {
   max-width: var(--dag-width, 830px) !important;
   width: min(100%, var(--dag-width, 830px)) !important;
   margin-inline: auto !important;
 }
 
+/* Lift inner 760px/48rem column wrappers inside turns and task/thinking traces */
 :is(
     user-query,
     model-response,
     response-container,
     section[data-test-id='user-query'],
-    section[data-test-id='model-response']
+    section[data-test-id='model-response'],
+    thinking-panel,
+    model-thoughts,
+    thinking-overlay,
+    .thoughts-container,
+    .thoughts-content,
+    remy-goal-status-footer,
+    remy-processing-state,
+    schedule-annotation,
+    schedule-annotation-v2,
+    .remy-scheduled-task-confirmation-card-container
   )
   > *,
 :is(
@@ -117,10 +171,84 @@ main > div:has(user-query, model-response, .conversation-container),
     model-response,
     response-container,
     section[data-test-id='user-query'],
-    section[data-test-id='model-response']
+    section[data-test-id='model-response'],
+    thinking-panel,
+    model-thoughts,
+    thinking-overlay,
+    .thoughts-container,
+    .thoughts-content,
+    remy-goal-status-footer,
+    remy-processing-state,
+    schedule-annotation,
+    schedule-annotation-v2,
+    .remy-scheduled-task-confirmation-card-container
   )
   > *
   > *,
+:is(
+    model-response,
+    response-container,
+    section[data-test-id='model-response'],
+    thinking-panel,
+    model-thoughts,
+    thinking-overlay,
+    .thoughts-container,
+    .thoughts-content,
+    remy-goal-status-footer,
+    remy-processing-state,
+    .remy-scheduled-task-confirmation-card-container
+  )
+  :is(div, section, details):not(
+    [popover],
+    [role='tooltip'],
+    [role='menu'],
+    [role='dialog'],
+    :is(
+        source-inline-chip,
+        browse-web-chip,
+        [popover],
+        [role='tooltip'],
+        [role='menu'],
+        [role='dialog']
+      )
+      *
+  ),
+[data-chat-scrollport]
+  article:not(:has(section[data-test-id='user-query'], section[data-test-id='model-response']))
+  :is(div, section, details):not(
+    [popover],
+    [role='tooltip'],
+    [role='menu'],
+    [role='dialog'],
+    :is(
+        source-inline-chip,
+        browse-web-chip,
+        [popover],
+        [role='tooltip'],
+        [role='menu'],
+        [role='dialog']
+      )
+      *
+  ),
+[data-chat-scrollport]
+  article
+  :has(> section[data-test-id='user-query'], > section[data-test-id='model-response'])
+  > :not(section[data-test-id='user-query'], section[data-test-id='model-response'], [data-dag-ui])
+  :is(div, section, details):not(
+    [popover],
+    [role='tooltip'],
+    [role='menu'],
+    [role='dialog'],
+    :is(
+        source-inline-chip,
+        browse-web-chip,
+        [popover],
+        [role='tooltip'],
+        [role='menu'],
+        [role='dialog']
+      )
+      *
+  ),
 .conversation-container .md-content > :not(#_),
 .conversation-container .md-content > *,
 [data-message-author-role] {

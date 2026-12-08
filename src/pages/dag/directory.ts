@@ -40,7 +40,19 @@ export function directory(account: () => string | null, signal: AbortSignal) {
     const a = account() || (sharedPage() ? 'dag:public' : '');
     return a ? a + ':stars:' + (currentId() || location.pathname) : '';
   }
-  const view = outlineView(go);
+  function toggleStar(id: string) {
+    if (!id) return;
+    const next = new Set(stars);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    stars = next;
+    starRevision++;
+    view.update(entries, stars);
+    if (key && typeof chrome.storage.local.set === 'function') {
+      void chrome.storage.local.set({ [key]: [...stars] }).catch(() => {});
+    }
+  }
+  const view = outlineView(go, toggleStar);
   const questions = () => turns().filter((t) => t.role === 'user');
   function track() {
     frame = 0;
@@ -131,6 +143,7 @@ export function directory(account: () => string | null, signal: AbortSignal) {
     clearTimeout(hiTimer);
     cancelAnimationFrame(frame);
     CSS.highlights.delete(hi);
+    view.resetRail();
     view.el.remove();
   });
   return (all: Turn[], enabled = true) => {
@@ -140,6 +153,7 @@ export function directory(account: () => string | null, signal: AbortSignal) {
       cancelAnimationFrame(frame);
       frame = 0;
       CSS.highlights.delete(hi);
+      view.resetRail();
       view.el.remove();
       return;
     }
@@ -190,7 +204,10 @@ export function directory(account: () => string | null, signal: AbortSignal) {
       view.update(entries, stars);
     }
     if (entries.length && !view.el.isConnected) document.body.append(view.el);
-    if (!entries.length) view.el.remove();
+    if (!entries.length) {
+      view.resetRail();
+      view.el.remove();
+    }
     schedule();
   };
 }

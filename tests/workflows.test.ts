@@ -490,7 +490,9 @@ it('drags a folder before or after a sibling and saves both orders', async () =>
     toggle.dispatchEvent(start);
     const row = root.querySelector('[aria-label="' + target + '"]')!.closest('.folder-row')!;
     row.dispatchEvent(new MouseEvent('dragover', { clientY: y, cancelable: true }));
-    expect(row.getAttribute('data-insert')).toBe(y < 15 ? 'before' : 'after');
+    expect(row.getAttribute('data-insert')).toBe(
+      y < 7.5 ? 'before' : y > 22.5 ? 'after' : 'inside',
+    );
     row.dispatchEvent(new MouseEvent('drop', { clientY: y }));
   }
   drag('C', 'A', 1);
@@ -551,4 +553,55 @@ it('toggles leaf folder expansion in place without tearing down sibling DOM node
       '二（跨标签页更新）',
     ),
   );
+});
+
+it('drags a folder onto the center of another folder to nest it as a subfolder and drags it out', async () => {
+  const { createSidebar } = await import('../src/pages/dag/sidebar');
+  const scope = scopes('/app', 'a@example.org', {}, false);
+  let folders = ['A', 'B'].reduce(
+    (data, name) => applyFolderChange(data, { type: 'create', id: name, name, parent: null }),
+    emptyFolders(),
+  );
+  folders = applyFolderChange(folders, { type: 'expand', id: 'A', value: false });
+  store[scope.folder!] = folders;
+  document.body.innerHTML =
+    '<bard-sidenav><conversations-list></conversations-list></bard-sidenav>';
+  createSidebar(() => scope, controller.signal).sync();
+  const root = document.querySelector('dag-folders')!.shadowRoot!;
+  await vi.waitFor(() => expect(root.querySelectorAll('.folder-row')).toHaveLength(2));
+
+  function dropAt(sourceName: string, targetName: string, clientY: number) {
+    const toggle = root.querySelector<HTMLButtonElement>(
+      `.folder-toggle[aria-label="${sourceName}"]`,
+    )!;
+    const start = new Event('dragstart', { bubbles: true });
+    Object.defineProperty(start, 'dataTransfer', {
+      value: { setData: vi.fn(), effectAllowed: 'move', dropEffect: 'none' },
+    });
+    toggle.dispatchEvent(start);
+    const row = root
+      .querySelector(`[aria-label="${targetName}"]`)!
+      .closest<HTMLElement>('.folder-row')!;
+    row.dispatchEvent(new MouseEvent('dragover', { clientY, cancelable: true }));
+    const indicator = row.getAttribute('data-insert');
+    row.dispatchEvent(new MouseEvent('drop', { clientY }));
+    return indicator;
+  }
+
+  // Drop B onto center (clientY = 15 on 30px row) of collapsed A -> nests B inside A & expands A.
+  expect(dropAt('B', 'A', 15)).toBe('inside');
+  await vi.waitFor(() => {
+    const rowB = root.querySelector<HTMLElement>('.folder-row[data-folder-id="B"]')!;
+    expect(rowB.style.paddingInlineStart).toBe('10px');
+  });
+
+  // Trying to drop ancestor A onto child B is blocked (no data-insert).
+  expect(dropAt('A', 'B', 15)).toBeNull();
+
+  // Drag child B to bottom edge (clientY = 29) of A -> un-nests B back to root level (0px indent).
+  expect(dropAt('B', 'A', 29)).toBe('after');
+  await vi.waitFor(() => {
+    const rowB = root.querySelector<HTMLElement>('.folder-row[data-folder-id="B"]')!;
+    expect(rowB.style.paddingInlineStart).toBe('0px');
+  });
 });
