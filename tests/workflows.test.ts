@@ -605,3 +605,27 @@ it('drags a folder onto the center of another folder to nest it as a subfolder a
     expect(rowB.style.paddingInlineStart).toBe('0px');
   });
 });
+
+it('opens chat actions before changing a filed conversation', async () => {
+  const { createSidebar } = await import('../src/pages/dag/sidebar');
+  const scope = scopes('/app', 'a@example.org', {}, false);
+  const key = scope.folder!;
+  const folders = applyFolderChange(emptyFolders(), {
+    type: 'create',
+    id: 'f',
+    name: 'Inbox',
+    parent: null,
+  });
+  const ref = { conversationId: 'a', title: 'A', url: '/app/a', addedAt: 1 };
+  store[key] = applyFolderChange(folders, { type: 'place', folder: 'f', ref });
+  document.body.innerHTML =
+    '<bard-sidenav><conversations-list></conversations-list></bard-sidenav>';
+  createSidebar(() => scope, controller.signal).sync();
+  const root = document.querySelector('dag-folders')!.shadowRoot!;
+  await vi.waitFor(() => expect(root.querySelector('.chat-row')).toBeTruthy());
+  root.querySelector<HTMLButtonElement>('.chat-row .reveal')!.click();
+  expect(document.querySelector('dag-dialog')).toBeNull();
+  expect(root.querySelector('.menu [aria-label="移动到文件夹"]')).toBeTruthy();
+  root.querySelector<HTMLButtonElement>('.menu [aria-label="移出文件夹"]')!.click();
+  await vi.waitFor(() => expect((store[key] as typeof folders).folderContents.f).toEqual([]));
+});

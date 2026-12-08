@@ -6,7 +6,7 @@ export interface OutlinePopoverEntry {
   index: number;
   total: number;
   label: string;
-  starred: boolean;
+  starred: boolean | null;
   active: boolean;
 }
 
@@ -75,9 +75,10 @@ export function createOutlinePopover({ root, rail, onJump, onToggleStar }: Outli
     }
   }
 
-  function syncStarUi(starred: boolean) {
-    starBtn.toggleAttribute('data-starred', starred);
-    starBtn.setAttribute('aria-pressed', String(starred));
+  function syncStarUi(starred: boolean | null) {
+    starBtn.disabled = starred === null;
+    starBtn.toggleAttribute('data-starred', starred === true);
+    starBtn.setAttribute('aria-pressed', String(starred === true));
     const label = starred
       ? uiText('Unpin turn', '取消重点标记')
       : uiText('Pin turn', '标记重点提问');
@@ -164,11 +165,13 @@ export function createOutlinePopover({ root, rail, onJump, onToggleStar }: Outli
     clearCloseTimer();
     closeTimer = window.setTimeout(() => {
       closeTimer = 0;
-      if (pointerInsideCard) return;
+      if (pointerInsideCard || card.contains(root.activeElement)) return;
       if (anchorEl && root.activeElement === anchorEl) return;
       hideImmediate();
     }, CLOSE_GRACE_MS);
   }
+
+  card.addEventListener('focusout', scheduleHide);
 
   card.addEventListener('pointerenter', () => {
     pointerInsideCard = true;

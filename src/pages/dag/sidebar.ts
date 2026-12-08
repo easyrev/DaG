@@ -194,7 +194,11 @@ export function createSidebar(
   function selectFolder(ref: ConversationReference) {
     const id = context(),
       assignedId = currentFolderOf(ref),
-      d = dialog(uiText('Add to folder', '加入文件夹'));
+      d = dialog(
+        assignedId
+          ? uiText('Move to folder', '移动到文件夹')
+          : uiText('Add to folder', '加入文件夹'),
+      );
     const preview = node('div', 'dialog-context');
     preview.append(
       icon('chat'),
@@ -481,11 +485,28 @@ export function createSidebar(
       );
       link.removeAttribute('title');
       if (isCurrent) link.setAttribute('aria-current', 'page');
-      const act = button(uiText('Add to folder', '加入文件夹'), () => selectFolder(ref), {
-        icon: 'more',
-        small: true,
-        cls: 'reveal',
-      });
+      const id = context();
+      const act = button(
+        uiText('Chat actions', '对话操作'),
+        () =>
+          menu(act, [
+            [
+              uiText('Move to folder', '移动到文件夹'),
+              () => {
+                checked(id);
+                selectFolder(ref);
+              },
+            ],
+            [
+              uiText('Remove from folder', '移出文件夹'),
+              async () => {
+                await mutate({ type: 'place', folder: null, ref }, id);
+                notice(uiText('Removed from folder', '已从文件夹移出'));
+              },
+            ],
+          ]),
+        { icon: 'more', small: true, cls: 'reveal' },
+      );
       item.append(link, act);
       branch.append(item);
     }

@@ -243,11 +243,18 @@ it('keeps the timeline HoverCard open when moving onto the card, toggles persist
   vi.useFakeTimers();
   vi.stubGlobal('CSS', { highlights: new Map() });
   vi.stubGlobal('Highlight', class {});
-  const saved: Record<string, unknown> = {};
+  const saved: Record<string, unknown> = { 'dag:acct:a:stars:star-chat': ['q-t1'] };
+  let finishRead!: () => void;
+  const initialRead = new Promise<void>((resolve) => {
+    finishRead = resolve;
+  });
   vi.stubGlobal('chrome', {
     storage: {
       local: {
-        get: async (k: string) => ({ [k]: saved[k] }),
+        get: async (k: string) => {
+          await initialRead;
+          return { [k]: saved[k] };
+        },
         set: vi.fn(async (v: object) => Object.assign(saved, v)),
       },
       onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
@@ -274,6 +281,14 @@ it('keeps the timeline HoverCard open when moving onto the card, toggles persist
   expect(card.querySelector('.preview-index')?.textContent).toBe('第 2 / 2 问');
   expect(card.querySelector('.preview-text')?.textContent).toBe('第二问内容');
 
+  const starBtn = card.querySelector<HTMLButtonElement>('.preview-star')!;
+  expect(starBtn.disabled).toBe(true);
+  starBtn.click();
+  expect(chrome.storage.local.set).not.toHaveBeenCalled();
+  finishRead();
+  await vi.advanceTimersByTimeAsync(20);
+  expect(starBtn.disabled).toBe(false);
+
   // Pointer leaves marker and enters card within grace window -> card stays open.
   marks[1]!.dispatchEvent(new PointerEvent('pointerleave'));
   await vi.advanceTimersByTimeAsync(60);
@@ -282,11 +297,10 @@ it('keeps the timeline HoverCard open when moving onto the card, toggles persist
   expect(card.hidden).toBe(false);
 
   // Clicking star button pins the turn and persists to chrome.storage.local.
-  const starBtn = card.querySelector<HTMLButtonElement>('.preview-star')!;
   starBtn.click();
   expect(marks[1]!.hasAttribute('data-starred')).toBe(true);
   expect(starBtn.hasAttribute('data-starred')).toBe(true);
-  expect(saved['dag:acct:a:stars:star-chat']).toEqual(['q-t2']);
+  expect(saved['dag:acct:a:stars:star-chat']).toEqual(['q-t1', 'q-t2']);
 
   // Clicking card body jumps to the turn.
   card.querySelector<HTMLButtonElement>('.preview-body')!.click();
@@ -295,6 +309,13 @@ it('keeps the timeline HoverCard open when moving onto the card, toggles persist
 
   // Leaving card closes after grace delay.
   card.dispatchEvent(new PointerEvent('pointerleave'));
+  await vi.advanceTimersByTimeAsync(160);
+  expect(card.hidden).toBe(true);
+  marks[1]!.focus();
+  starBtn.focus();
+  await vi.advanceTimersByTimeAsync(160);
+  expect(card.hidden).toBe(false);
+  starBtn.blur();
   await vi.advanceTimersByTimeAsync(160);
   expect(card.hidden).toBe(true);
   vi.useRealTimers();

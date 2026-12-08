@@ -25,7 +25,7 @@ function viewport(el: HTMLElement) {
 export function directory(account: () => string | null, signal: AbortSignal) {
   let entries: Entry[] = [],
     mounted: Turn[] = [],
-    stars = new Set<string>();
+    stars: Set<string> | null = null;
   let key = '',
     route = '',
     fingerprint = '',
@@ -41,7 +41,7 @@ export function directory(account: () => string | null, signal: AbortSignal) {
     return a ? a + ':stars:' + (currentId() || location.pathname) : '';
   }
   function toggleStar(id: string) {
-    if (!id) return;
+    if (!id || !stars || key !== storageKey()) return;
     const next = new Set(stars);
     if (next.has(id)) next.delete(id);
     else next.add(id);
@@ -162,7 +162,7 @@ export function directory(account: () => string | null, signal: AbortSignal) {
       key = next;
       route = location.pathname;
       entries = [];
-      stars = new Set();
+      stars = null;
       view.setActive('');
       view.update(entries, stars);
       view.resetRail();

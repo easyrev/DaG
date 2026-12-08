@@ -32,7 +32,7 @@ export function outlineView(
 
   let active = '';
   let currentEntries: Entry[] = [];
-  let currentStars = new Set<string>();
+  let currentStars: Set<string> | null = null;
   const indexById = new Map<string, number>();
 
   nav.addEventListener('keydown', (e) => {
@@ -57,7 +57,7 @@ export function outlineView(
       index: idx + 1,
       total: currentEntries.length,
       label: entry.label,
-      starred: currentStars.has(entry.id),
+      starred: currentStars?.has(entry.id) ?? null,
       active: entry.id === active,
     });
   }
@@ -91,7 +91,7 @@ export function outlineView(
     }
   });
 
-  function update(entries: Entry[], stars: Set<string>) {
+  function update(entries: Entry[], stars: Set<string> | null) {
     currentEntries = entries;
     currentStars = stars;
     indexById.clear();
@@ -114,7 +114,7 @@ export function outlineView(
         item.mark.setAttribute('aria-label', label);
         item.mark.removeAttribute('title');
       }
-      item.mark.toggleAttribute('data-starred', stars.has(entry.id));
+      item.mark.toggleAttribute('data-starred', stars?.has(entry.id) ?? false);
       item.mark.tabIndex = entry.id === active || (!ids.has(active) && i === 0) ? 0 : -1;
     }
     if (popover.currentId && ids.has(popover.currentId)) {
