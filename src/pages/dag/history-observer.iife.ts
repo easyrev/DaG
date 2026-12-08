@@ -1,4 +1,4 @@
-// Standalone MAIN-world entry. Only ids and epoch milliseconds cross into the UI.
+// Standalone MAIN-world entry. Only ids, stream signals, and epoch milliseconds cross into the UI.
 import {
   accountSlot,
   historyPage,
@@ -8,8 +8,25 @@ import {
   maxHistoryRows,
   readHistoryTimes,
 } from './history-data';
+
+const streamSendEvent = 'dag-stream-send';
 const cache = new Map<string, Map<string, number>>();
 const maxBody = 16 * 1024 * 1024;
+
+function isStreamGenerateUrl(raw: string): boolean {
+  if (!raw.includes('StreamGenerate')) return false;
+  try {
+    const url = new URL(raw, location.origin);
+    return url.origin === location.origin && url.pathname.includes('StreamGenerate');
+  } catch {
+    return false;
+  }
+}
+
+function notifyStreamSend() {
+  window.dispatchEvent(new CustomEvent(streamSendEvent));
+}
+
 function slotOf(raw: string) {
   if (!raw.includes(historyRPC) || !raw.includes('batchexecute')) return null;
   try {
@@ -28,6 +45,7 @@ function slotOf(raw: string) {
     return null;
   }
 }
+
 function publish() {
   const page = historyPage(location.pathname);
   const times = page && cache.get(page);
@@ -36,6 +54,7 @@ function publish() {
       new CustomEvent(historyReply, { detail: JSON.stringify({ page, rows: [...times] }) }),
     );
 }
+
 function capture(slot: string, body: string) {
   if (!body || body.length > maxBody) return;
   const current = historyPage(location.pathname);
@@ -55,6 +74,7 @@ function capture(slot: string, body: string) {
   });
   if (changed) publish();
 }
+
 const nativeFetch = window.fetch;
 const observeFetch: typeof window.fetch = function (this: unknown, input) {
   const promise: Promise<Response> = Reflect.apply(nativeFetch, this, arguments);
@@ -66,8 +86,8 @@ const observeFetch: typeof window.fetch = function (this: unknown, input) {
         : input instanceof Request
           ? input.url
           : '';
+  if (isStreamGenerateUrl(raw)) notifyStreamSend();
   const slot = slotOf(raw);
-  // Preserve the promise Gemini handed to its own rendering code.
   if (slot !== null)
     void promise
       .then(async (response) => {
@@ -77,8 +97,11 @@ const observeFetch: typeof window.fetch = function (this: unknown, input) {
       .catch(() => {});
   return promise;
 };
+
 const open = XMLHttpRequest.prototype.open;
 const requests = new WeakMap<XMLHttpRequest, string>();
+const streamRequests = new WeakSet<XMLHttpRequest>();
+
 function finished(this: XMLHttpRequest) {
   const slot = requests.get(this);
   requests.delete(this);
@@ -89,6 +112,19 @@ function finished(this: XMLHttpRequest) {
   )
     capture(slot, this.responseText);
 }
+
+const send = XMLHttpRequest.prototype.send;
+const observeSend: typeof send = function (
+  this: XMLHttpRequest,
+  ...args: [Document | XMLHttpRequestBodyInit | null | undefined]
+) {
+  if (streamRequests.has(this)) {
+    streamRequests.delete(this);
+    notifyStreamSend();
+  }
+  return Reflect.apply(send, this, args);
+};
+
 const observeOpen: typeof open = function (
   this: XMLHttpRequest,
   method: string,
@@ -97,7 +133,10 @@ const observeOpen: typeof open = function (
 ) {
   Reflect.apply(open, this, [method, url, ...rest]);
   this.removeEventListener('loadend', finished);
-  const slot = slotOf(String(url));
+  const raw = String(url);
+  if (isStreamGenerateUrl(raw)) streamRequests.add(this);
+  else streamRequests.delete(this);
+  const slot = slotOf(raw);
   if (slot === null) requests.delete(this);
   else {
     requests.set(this, slot);
@@ -105,11 +144,11 @@ const observeOpen: typeof open = function (
   }
 };
 
-// A declarative injection and a repair can both reach the same document.
 const installed = Symbol.for('DaG.historyObserver');
 if (!Reflect.has(window, installed)) {
   window.addEventListener(historyRead, publish);
   window.fetch = observeFetch;
   XMLHttpRequest.prototype.open = observeOpen;
+  XMLHttpRequest.prototype.send = observeSend;
   Reflect.set(window, installed, true);
 }

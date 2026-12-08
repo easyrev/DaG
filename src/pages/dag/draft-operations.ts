@@ -1,11 +1,11 @@
 import { uiText } from './locale';
-import { claimLegacyDraft, tabDraftSlot } from './draft-session';
+import { claimLegacyDraft, rotateTabDraftSlot, tabDraftSlot } from './draft-session';
 import { recoveryKey, storeDraft, saveDraft, type Draft } from './draft-store';
 
 export interface DraftOperation {
   key: string;
   hint?: string;
-  op?: 'read' | 'promote' | 'remember' | 'forget';
+  op?: 'read' | 'promote' | 'quarantine' | 'remember' | 'forget';
   destination?: string;
   value?: Draft;
   expected?: Draft;
@@ -36,6 +36,12 @@ export function handleDraft(message: DraftOperation, tab: number) {
         : (await chrome.storage.local.get(key))[key];
       return { slot, draft };
     }
+    if (message.op === 'quarantine') {
+      if (!slot || !message.expected || !message.value) return { slot };
+      await saveDraft(key, message.value, message.expected);
+      const nextSlot = await rotateTabDraftSlot(account, tab);
+      return { slot: nextSlot };
+    }
     if (message.op === 'promote') {
       const destination = message.destination;
       if (
@@ -51,14 +57,17 @@ export function handleDraft(message: DraftOperation, tab: number) {
       const rows = await chrome.storage.local.get([key, target]);
       const source = rows[key] as Draft | undefined;
       const existing = rows[target] as Draft | undefined;
-      if (!source || source.at > message.value.at) return;
-      // A later edit in the established thread wins. Commit the transfer and
-      // retire the temporary copy together so a reload sees either whole state.
-      const sent = source.at === message.expected.at && source.writer === message.expected.writer;
-      const changes: Record<string, Draft> = { [key]: message.value };
-      if (source.text && !sent && (!existing || existing.at < source.at)) changes[target] = source;
-      await chrome.storage.local.set(changes);
-      return;
+      if (source && source.at <= message.value.at) {
+        // A later edit in the established thread wins. Commit the transfer and
+        // retire the temporary copy together so a reload sees either whole state.
+        const sent = source.at === message.expected.at && source.writer === message.expected.writer;
+        await saveDraft(key, message.value);
+        if (source.text && !sent && (!existing || existing.at < source.at)) {
+          await saveDraft(target, source);
+        }
+      }
+      const nextSlot = await rotateTabDraftSlot(account, tab);
+      return { slot: nextSlot };
     }
     if (!message.value) throw Error(uiText('Draft missing', '缺少草稿'));
     return saveDraft(key, message.value, message.expected);
