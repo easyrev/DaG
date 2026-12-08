@@ -38,6 +38,41 @@
   }
 }
 
+/* Task, Remy, and Thinking workflow traces scale harmoniously with reading typography. */
+:is(
+  remy-processing-state,
+  remy-goal-status-footer,
+  .remy-scheduled-task-confirmation-card-container,
+  thinking-panel,
+  model-thoughts,
+  thinking-overlay,
+  .thoughts-container,
+  .thoughts-content,
+  [data-test-id*='thought'],
+  [data-testid*='thought'],
+  [data-test-id*='thinking'],
+  [data-testid*='thinking'],
+  [data-test-id*='processing'],
+  [data-testid*='processing']
+),
+[data-chat-scrollport]
+  article
+  :has(> section[data-test-id='user-query'], > section[data-test-id='model-response'])
+  > :not(section[data-test-id='user-query'], section[data-test-id='model-response'], [data-dag-ui]),
+[data-chat-scrollport]
+  article:not(:has(section[data-test-id='user-query'], section[data-test-id='model-response'])),
+section[data-test-id='model-response']
+  :is(details, [role='region']):not(:has([data-inline-copy-host], pre, code)) {
+  --dag-task-font: max(12px, calc(var(--dag-body, 16px) * 0.92));
+  font-size: var(--dag-task-font) !important;
+  line-height: var(--dag-line, 1.5) !important;
+
+  :is(p, li, span, div, summary, button):not(:is(pre, code, time) *, time) {
+    font-size: var(--dag-task-font) !important;
+    line-height: var(--dag-line, 1.5) !important;
+  }
+}
+
 .query-text-line,
 [data-testid='user-prompt-content'] > p {
   font-size: var(--dag-body) !important;

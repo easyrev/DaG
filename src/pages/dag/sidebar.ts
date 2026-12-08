@@ -2,12 +2,13 @@ import { uiText } from './locale';
 import type { Scope } from './account';
 import { folderRequest } from './bridge';
 import {
+  canMoveFolder,
   decodeFolders,
   emptyFolders,
   exchange,
   folderTree,
-  sameSortGroup,
   type FolderChange,
+  type FolderDropPosition,
 } from './folders';
 import type { Folder, FolderData, ConversationReference } from './folder-types';
 import {
@@ -193,7 +194,11 @@ export function createSidebar(
   function selectFolder(ref: ConversationReference) {
     const id = context(),
       assignedId = currentFolderOf(ref),
-      d = dialog(uiText('Add to folder', '加入文件夹'));
+      d = dialog(
+        assignedId
+          ? uiText('Move to folder', '移动到文件夹')
+          : uiText('Add to folder', '加入文件夹'),
+      );
     const preview = node('div', 'dialog-context');
     preview.append(
       icon('chat'),
@@ -480,11 +485,28 @@ export function createSidebar(
       );
       link.removeAttribute('title');
       if (isCurrent) link.setAttribute('aria-current', 'page');
-      const act = button(uiText('Add to folder', '加入文件夹'), () => selectFolder(ref), {
-        icon: 'more',
-        small: true,
-        cls: 'reveal',
-      });
+      const id = context();
+      const act = button(
+        uiText('Chat actions', '对话操作'),
+        () =>
+          menu(act, [
+            [
+              uiText('Move to folder', '移动到文件夹'),
+              () => {
+                checked(id);
+                selectFolder(ref);
+              },
+            ],
+            [
+              uiText('Remove from folder', '移出文件夹'),
+              async () => {
+                await mutate({ type: 'place', folder: null, ref }, id);
+                notice(uiText('Removed from folder', '已从文件夹移出'));
+              },
+            ],
+          ]),
+        { icon: 'more', small: true, cls: 'reveal' },
+      );
       item.append(link, act);
       branch.append(item);
     }
@@ -682,7 +704,10 @@ export function createSidebar(
         if (items.length) row.append(node('span', 'folder-count', String(items.length)));
         row.append(rowMore);
         toggle.draggable = true;
-        toggle.title = uiText('Drag to reorder folders at this level', '拖动调整同级文件夹顺序');
+        toggle.title = uiText(
+          'Drag to reorder or drop onto a folder to nest',
+          '拖动排序，或拖入其他文件夹设为子文件夹',
+        );
         toggle.addEventListener('dragstart', (e) => {
           if (!e.dataTransfer) return;
           dragging = f;
@@ -693,17 +718,22 @@ export function createSidebar(
           dragging = null;
           clearIndicator();
         });
-        const position = (e: DragEvent) => {
+        const position = (e: DragEvent): FolderDropPosition => {
           const bounds = row.getBoundingClientRect();
-          return e.clientY < bounds.top + bounds.height / 2 ? 'before' : 'after';
+          const offset = e.clientY - bounds.top;
+          if (offset < bounds.height * 0.25) return 'before';
+          if (offset > bounds.height * 0.75) return 'after';
+          return 'inside';
         };
         row.addEventListener('dragover', (e) => {
           if (dragging) {
             clearIndicator();
-            if (dragging !== f && sameSortGroup(dragging, f)) {
+            const pos = position(e);
+            if (canMoveFolder(state.folders, dragging.id, f.id, pos)) {
               e.preventDefault();
+              if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
               indicator = row;
-              row.dataset.insert = position(e);
+              row.dataset.insert = pos;
             }
             return;
           }
@@ -723,14 +753,15 @@ export function createSidebar(
           row.removeAttribute('data-drop-target');
           if (dragging) {
             const source = dragging;
+            const pos = position(e);
             dragging = null;
             clearIndicator();
-            if (source !== f && sameSortGroup(source, f)) {
+            if (canMoveFolder(state.folders, source.id, f.id, pos)) {
               const change = {
                 type: 'reorder',
                 id: source.id,
                 target: f.id,
-                position: position(e),
+                position: pos,
               } as const;
               run(() => mutate(change, id));
             }

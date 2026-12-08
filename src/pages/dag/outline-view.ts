@@ -1,6 +1,7 @@
 import { uiText } from './locale';
+import { createOutlinePopover } from './outline-popover';
 import css from './outline.css?inline';
-import { button, node, surface } from './ui';
+import { button, node, run, surface } from './ui';
 
 export interface Entry {
   id: string;
@@ -10,52 +11,55 @@ export interface Entry {
 const sheet = new CSSStyleSheet();
 sheet.replaceSync(css);
 
-export function outlineView(go: (id: string) => Promise<void>) {
+export function outlineView(
+  go: (id: string) => Promise<void>,
+  toggleStar: (id: string) => void = () => {},
+) {
   const s = surface('outline');
   s.root.adoptedStyleSheets = [...s.root.adoptedStyleSheets, sheet];
 
   const nav = node('nav', 'navigator');
   const rail = node('div', 'markers');
-  const preview = node('div', 'preview');
-  const previewText = node('span');
+  const popover = createOutlinePopover({
+    root: s.root,
+    rail,
+    onJump: (id) => run(() => go(id)),
+    onToggleStar: toggleStar,
+  });
 
-  preview.id = 'dag-question-preview';
-  preview.append(previewText);
-  preview.setAttribute('role', 'tooltip');
-  preview.hidden = true;
-
-  nav.append(rail, preview);
+  nav.append(rail, popover.el);
   s.root.append(nav);
 
   let active = '';
-  let hovering = '';
+  let currentEntries: Entry[] = [];
+  let currentStars: Set<string> | null = null;
+  const indexById = new Map<string, number>();
 
   nav.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') hidePreview();
+    if (e.key === 'Escape') popover.hideImmediate();
   });
 
+  rail.addEventListener('scroll', () => popover.reposition(), { passive: true });
+
   function resetRail() {
-    hidePreview();
+    popover.hideImmediate();
     rail.scrollTop = 0;
   }
 
-  function hidePreview() {
-    const item = views.get(hovering);
-    item?.mark.removeAttribute('data-preview');
-    item?.mark.removeAttribute('aria-describedby');
-    preview.hidden = true;
-    hovering = '';
-  }
-
-  function showPreview(id: string) {
-    hidePreview();
+  function showForId(id: string) {
     const item = views.get(id);
-    if (!item) return;
-    hovering = id;
-    item.mark.setAttribute('data-preview', '');
-    item.mark.setAttribute('aria-describedby', preview.id);
-    previewText.textContent = item.mark.getAttribute('aria-label');
-    preview.hidden = false;
+    const idx = indexById.get(id);
+    if (!item || idx === undefined) return;
+    const entry = currentEntries[idx];
+    if (!entry) return;
+    popover.show(item.mark, {
+      id: entry.id,
+      index: idx + 1,
+      total: currentEntries.length,
+      label: entry.label,
+      starred: currentStars?.has(entry.id) ?? null,
+      active: entry.id === active,
+    });
   }
 
   const views = new Map<string, ReturnType<typeof create>>();
@@ -64,12 +68,12 @@ export function outlineView(go: (id: string) => Promise<void>) {
     const mark = button(uiText('Question', '提问'), () => go(id), { cls: 'marker' });
     mark.replaceChildren(node('span', 'tick'));
     mark.dataset.id = id;
-    mark.addEventListener('pointerenter', () => showPreview(id));
+    mark.addEventListener('pointerenter', () => showForId(id));
     mark.addEventListener('pointerleave', () => {
-      if (s.root.activeElement !== mark) hidePreview();
+      if (s.root.activeElement !== mark) popover.scheduleHide();
     });
-    mark.addEventListener('focus', () => showPreview(id));
-    mark.addEventListener('blur', hidePreview);
+    mark.addEventListener('focus', () => showForId(id));
+    mark.addEventListener('blur', () => popover.scheduleHide());
     return { mark };
   }
 
@@ -87,12 +91,17 @@ export function outlineView(go: (id: string) => Promise<void>) {
     }
   });
 
-  function update(entries: Entry[], stars: Set<string>) {
+  function update(entries: Entry[], stars: Set<string> | null) {
+    currentEntries = entries;
+    currentStars = stars;
+    indexById.clear();
+    entries.forEach((e, idx) => indexById.set(e.id, idx));
+
     nav.setAttribute('aria-label', uiText('Question navigation', '提问导航'));
     const ids = new Set(entries.map((e) => e.id));
     for (const [id, item] of views)
       if (!ids.has(id)) {
-        if (id === hovering) hidePreview();
+        if (id === popover.currentId) popover.hideImmediate();
         item.mark.remove();
         views.delete(id);
       }
@@ -104,10 +113,12 @@ export function outlineView(go: (id: string) => Promise<void>) {
       if (item.mark.getAttribute('aria-label') !== label) {
         item.mark.setAttribute('aria-label', label);
         item.mark.removeAttribute('title');
-        if (hovering === entry.id) showPreview(entry.id);
       }
-      item.mark.toggleAttribute('data-starred', stars.has(entry.id));
+      item.mark.toggleAttribute('data-starred', stars?.has(entry.id) ?? false);
       item.mark.tabIndex = entry.id === active || (!ids.has(active) && i === 0) ? 0 : -1;
+    }
+    if (popover.currentId && ids.has(popover.currentId)) {
+      showForId(popover.currentId);
     }
   }
 
@@ -118,9 +129,13 @@ export function outlineView(go: (id: string) => Promise<void>) {
     if (old) old.mark.tabIndex = -1;
     active = id;
     const item = views.get(id);
-    if (!item) return;
+    if (!item) {
+      if (popover.currentId) showForId(popover.currentId);
+      return;
+    }
     item.mark.setAttribute('aria-current', 'location');
     item.mark.tabIndex = 0;
+    if (popover.currentId) showForId(popover.currentId);
     if (rail.scrollHeight > rail.clientHeight && !rail.matches(':hover, :focus-within')) {
       const top = item.mark.offsetTop;
       if (top < rail.scrollTop || top + item.mark.offsetHeight > rail.scrollTop + rail.clientHeight)

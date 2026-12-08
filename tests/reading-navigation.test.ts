@@ -238,3 +238,85 @@ it('scans hNvQHb batchexecute frames without splitting non-matching lines or dup
   readHistoryTimes(rawStream, (cid, rid, ms) => seen.push([cid, rid, ms]));
   expect(seen).toEqual([['abcdef12', '99887766', 1710000005500]]);
 });
+
+it('keeps the timeline HoverCard open when moving onto the card, toggles persistent stars, and jumps from card body', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('CSS', { highlights: new Map() });
+  vi.stubGlobal('Highlight', class {});
+  const saved: Record<string, unknown> = { 'dag:acct:a:stars:star-chat': ['q-t1'] };
+  let finishRead!: () => void;
+  const initialRead = new Promise<void>((resolve) => {
+    finishRead = resolve;
+  });
+  vi.stubGlobal('chrome', {
+    storage: {
+      local: {
+        get: async (k: string) => {
+          await initialRead;
+          return { [k]: saved[k] };
+        },
+        set: vi.fn(async (v: object) => Object.assign(saved, v)),
+      },
+      onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
+    },
+    runtime: {},
+  });
+
+  const { directory } = await import('../src/pages/dag/directory');
+  history.replaceState(null, '', '/app/star-chat');
+  document.body.innerHTML =
+    '<main style="overflow-y:auto"><user-query data-turn-id="t1">第一问内容</user-query><user-query data-turn-id="t2">第二问内容</user-query></main>';
+  const queries = [...document.querySelectorAll<HTMLElement>('user-query')];
+  queries[1]!.scrollIntoView = vi.fn();
+
+  const sync = directory(() => 'dag:acct:a', controller.signal);
+  sync(turns());
+
+  const root = document.querySelector('dag-outline')!.shadowRoot!;
+  const marks = root.querySelectorAll<HTMLButtonElement>('.marker');
+  const card = root.querySelector<HTMLElement>('.preview')!;
+
+  marks[1]!.dispatchEvent(new PointerEvent('pointerenter'));
+  expect(card.hidden).toBe(false);
+  expect(card.querySelector('.preview-index')?.textContent).toBe('第 2 / 2 问');
+  expect(card.querySelector('.preview-text')?.textContent).toBe('第二问内容');
+
+  const starBtn = card.querySelector<HTMLButtonElement>('.preview-star')!;
+  expect(starBtn.disabled).toBe(true);
+  starBtn.click();
+  expect(chrome.storage.local.set).not.toHaveBeenCalled();
+  finishRead();
+  await vi.advanceTimersByTimeAsync(20);
+  expect(starBtn.disabled).toBe(false);
+
+  // Pointer leaves marker and enters card within grace window -> card stays open.
+  marks[1]!.dispatchEvent(new PointerEvent('pointerleave'));
+  await vi.advanceTimersByTimeAsync(60);
+  card.dispatchEvent(new PointerEvent('pointerenter'));
+  await vi.advanceTimersByTimeAsync(200);
+  expect(card.hidden).toBe(false);
+
+  // Clicking star button pins the turn and persists to chrome.storage.local.
+  starBtn.click();
+  expect(marks[1]!.hasAttribute('data-starred')).toBe(true);
+  expect(starBtn.hasAttribute('data-starred')).toBe(true);
+  expect(saved['dag:acct:a:stars:star-chat']).toEqual(['q-t1', 'q-t2']);
+
+  // Clicking card body jumps to the turn.
+  card.querySelector<HTMLButtonElement>('.preview-body')!.click();
+  await Promise.resolve();
+  expect(queries[1]!.scrollIntoView).toHaveBeenCalledOnce();
+
+  // Leaving card closes after grace delay.
+  card.dispatchEvent(new PointerEvent('pointerleave'));
+  await vi.advanceTimersByTimeAsync(160);
+  expect(card.hidden).toBe(true);
+  marks[1]!.focus();
+  starBtn.focus();
+  await vi.advanceTimersByTimeAsync(160);
+  expect(card.hidden).toBe(false);
+  starBtn.blur();
+  await vi.advanceTimersByTimeAsync(160);
+  expect(card.hidden).toBe(true);
+  vi.useRealTimers();
+});
