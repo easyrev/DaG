@@ -99,4 +99,25 @@ describe('formula click-to-copy', () => {
     expect(first.hasAttribute('data-dag-formula-ignored')).toBe(true);
     expect(toggleSpy).not.toHaveBeenCalled();
   });
+
+  it('renders a Mermaid diagram when the language label arrives on a later streaming mutation than the code text', async () => {
+    const { locateDiagrams, stopDiagrams } = await import('../src/pages/dag/diagrams');
+    document.body.innerHTML = `
+      <code-block>
+        <div class="code-block-decoration"><span></span></div>
+        <pre><code>%%{init: {'theme': 'neutral'}}%%
+flowchart LR
+  A --> B</code></pre>
+      </code-block>
+    `;
+    locateDiagrams(document);
+    // First pass had no 'mermaid' label and started with a directive comment, so no diagram yet.
+    expect(document.querySelector('dag-diagram')).toBeNull();
+
+    // Streaming completes the header label without mutating code.textContent.
+    document.querySelector('.code-block-decoration > span')!.textContent = 'mermaid';
+    locateDiagrams(document);
+    expect(document.querySelector('dag-diagram')).not.toBeNull();
+    stopDiagrams();
+  });
 });

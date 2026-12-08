@@ -1,8 +1,15 @@
 import { uiText } from './locale';
 import type { Scope } from './account';
 import { folderRequest } from './bridge';
-import { emptyFolders, exchange, folderTree, sameSortGroup, type FolderChange } from './folders';
-import type { Folder, ConversationReference } from './folder-types';
+import {
+  decodeFolders,
+  emptyFolders,
+  exchange,
+  folderTree,
+  sameSortGroup,
+  type FolderChange,
+} from './folders';
+import type { Folder, FolderData, ConversationReference } from './folder-types';
 import {
   ALL_SECTION_SELECTOR,
   createFiledRowsController,
@@ -742,14 +749,61 @@ export function createSidebar(
     s.root.replaceChildren(area);
   }
 
+  function sameRenderedFolders(a: FolderData, b: FolderData): boolean {
+    if (a.folders.length !== b.folders.length) return false;
+    if (Object.keys(a.folderContents).length !== Object.keys(b.folderContents).length) return false;
+    for (let i = 0; i < a.folders.length; i++) {
+      const fa = a.folders[i]!;
+      const fb = b.folders[i]!;
+      if (
+        fa.id !== fb.id ||
+        fa.name !== fb.name ||
+        fa.parentId !== fb.parentId ||
+        fa.sortIndex !== fb.sortIndex ||
+        Boolean(fa.pinned) !== Boolean(fb.pinned) ||
+        (fa.isExpanded !== false) !== (fb.isExpanded !== false)
+      ) {
+        return false;
+      }
+      const ca = a.folderContents[fa.id] ?? [];
+      const cb = b.folderContents[fa.id] ?? [];
+      if (ca.length !== cb.length) return false;
+      for (let j = 0; j < ca.length; j++) {
+        const ia = ca[j]!;
+        const ib = cb[j]!;
+        if (
+          ia.conversationId !== ib.conversationId ||
+          ia.url !== ib.url ||
+          ia.title !== ib.title ||
+          Boolean(ia.customTitle) !== Boolean(ib.customTitle)
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
     const key = getScope().folder;
     if (area !== 'local' || !key || !changes[key]) return;
-    if (changes[key].newValue) {
+    const rawNext = changes[key].newValue;
+    if (rawNext) {
       try {
-        localStorage.setItem(key, JSON.stringify(changes[key].newValue));
+        localStorage.setItem(key, JSON.stringify(rawNext));
       } catch {
         /* Durable extension storage is authoritative. */
+      }
+      if (!failure && loaded === context()) {
+        try {
+          const incoming = decodeFolders(rawNext);
+          if (sameRenderedFolders(state, incoming)) {
+            state = incoming;
+            return;
+          }
+        } catch {
+          /* Fall through to full read/recovery on malformed payloads. */
+        }
       }
     }
     void read();

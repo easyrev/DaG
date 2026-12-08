@@ -22,10 +22,9 @@ export function locateDiagrams(scopeRoot: ParentNode = document) {
       : scopeRoot.querySelectorAll<HTMLElement>(CODE_SELECTOR);
 
   for (const code of candidates) {
-    const source = code.textContent ?? '';
-    if (nonMermaidCache.get(code) === source) continue;
     const block = code.closest<HTMLElement>('code-block') ?? code.closest('pre');
     if (!block) continue;
+    const source = code.textContent ?? '';
     if (owners.get(block)?.source === source) continue;
 
     const lang = (
@@ -39,12 +38,15 @@ export function locateDiagrams(scopeRoot: ParentNode = document) {
       .trim()
       .toLowerCase();
 
+    const cacheKey = `${lang}\0${source}`;
+    if (nonMermaidCache.get(code) === cacheKey) continue;
+
     const isMermaid =
       lang === 'mermaid' ||
       ((!lang || /^(code|text|plaintext)$/.test(lang)) && MERMAID_KEYWORD.test(source));
 
     if (!isMermaid) {
-      nonMermaidCache.set(code, source);
+      nonMermaidCache.set(code, cacheKey);
       continue;
     }
 

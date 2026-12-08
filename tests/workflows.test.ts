@@ -529,6 +529,26 @@ it('toggles leaf folder expansion in place without tearing down sibling DOM node
   await settle();
   expect(branch1.hidden).toBe(true);
   expect(toggle1.getAttribute('aria-expanded')).toBe('false');
-  // Sibling toggle DOM element is preserved in place (no full replaceChildren teardown).
+  // Even after chrome.storage.onChanged echoes the persisted state back, sibling DOM stays intact.
+  for (const listener of listeners) {
+    listener({ [scope.folder!]: { newValue: store[scope.folder!] } }, 'local');
+  }
+  await settle();
   expect(root.querySelectorAll('.folder-toggle')[1]).toBe(toggle2Before);
+
+  // An actual external change from another tab still triggers a full re-render.
+  const external = applyFolderChange(store[scope.folder!] as typeof folders, {
+    type: 'rename',
+    id: 'f2',
+    name: '二（跨标签页更新）',
+  });
+  store[scope.folder!] = external;
+  for (const listener of listeners) {
+    listener({ [scope.folder!]: { newValue: external } }, 'local');
+  }
+  await vi.waitFor(() =>
+    expect(root.querySelectorAll('.folder-toggle')[1]?.getAttribute('aria-label')).toBe(
+      '二（跨标签页更新）',
+    ),
+  );
 });
