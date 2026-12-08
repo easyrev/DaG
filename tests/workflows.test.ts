@@ -500,3 +500,55 @@ it('drags a folder before or after a sibling and saves both orders', async () =>
   const saved = store[scope.folder!] as typeof folders;
   expect(saved.folders.map((f) => f.sortIndex)).toEqual([2, 1, 0]);
 });
+
+it('toggles leaf folder expansion in place without tearing down sibling DOM nodes', async () => {
+  const { createSidebar } = await import('../src/pages/dag/sidebar');
+  const scope = scopes('/app', 'a@example.org', {}, false);
+  let folders = applyFolderChange(emptyFolders(), {
+    type: 'create',
+    id: 'f1',
+    name: '一',
+    parent: null,
+  });
+  folders = applyFolderChange(folders, { type: 'create', id: 'f2', name: '二', parent: null });
+  folders = applyFolderChange(folders, {
+    type: 'place',
+    folder: 'f1',
+    ref: { conversationId: 'chat1', url: '/app/chat1', title: '笔记', addedAt: 1 },
+  });
+  store[scope.folder!] = folders;
+  document.body.innerHTML =
+    '<bard-sidenav><conversations-list></conversations-list></bard-sidenav>';
+  createSidebar(() => scope, controller.signal).sync();
+  const root = document.querySelector('dag-folders')!.shadowRoot!;
+  await vi.waitFor(() => expect(root.querySelectorAll('.folder-toggle')).toHaveLength(2));
+  const [toggle1, toggle2Before] = root.querySelectorAll<HTMLButtonElement>('.folder-toggle');
+  const branch1 = root.querySelector<HTMLElement>('.folder-branch[data-branch-for="f1"]')!;
+  expect(branch1.hidden).toBe(false);
+  toggle1.click();
+  await settle();
+  expect(branch1.hidden).toBe(true);
+  expect(toggle1.getAttribute('aria-expanded')).toBe('false');
+  // Even after chrome.storage.onChanged echoes the persisted state back, sibling DOM stays intact.
+  for (const listener of listeners) {
+    listener({ [scope.folder!]: { newValue: store[scope.folder!] } }, 'local');
+  }
+  await settle();
+  expect(root.querySelectorAll('.folder-toggle')[1]).toBe(toggle2Before);
+
+  // An actual external change from another tab still triggers a full re-render.
+  const external = applyFolderChange(store[scope.folder!] as typeof folders, {
+    type: 'rename',
+    id: 'f2',
+    name: '二（跨标签页更新）',
+  });
+  store[scope.folder!] = external;
+  for (const listener of listeners) {
+    listener({ [scope.folder!]: { newValue: external } }, 'local');
+  }
+  await vi.waitFor(() =>
+    expect(root.querySelectorAll('.folder-toggle')[1]?.getAttribute('aria-label')).toBe(
+      '二（跨标签页更新）',
+    ),
+  );
+});

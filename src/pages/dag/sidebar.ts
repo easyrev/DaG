@@ -1,37 +1,33 @@
 import { uiText } from './locale';
-import { hashString, type Scope } from './account';
-import { folderRequest, request } from './bridge';
-import { emptyFolders, exchange, folderTree, sameSortGroup, type FolderChange } from './folders';
-import type { Folder, ConversationReference } from './folder-types';
+import type { Scope } from './account';
+import { folderRequest } from './bridge';
 import {
-  composerText,
-  questionSelector,
-  questionText,
-  currentId,
-  currentRef,
-  editor,
-  nativeChats,
-  newChat,
-  newSelector,
-  openChat,
-  openNew,
-  sendSelector,
-  sideSelector,
-  validChatUrl,
-} from './gemini';
-import { conversationKeys, extractConversationIdFromHref } from './identity';
+  decodeFolders,
+  emptyFolders,
+  exchange,
+  folderTree,
+  sameSortGroup,
+  type FolderChange,
+} from './folders';
+import type { Folder, FolderData, ConversationReference } from './folder-types';
+import {
+  ALL_SECTION_SELECTOR,
+  createFiledRowsController,
+  resolveAllChatsContainer,
+} from './folders/filed-rows';
+import {
+  createAutoLegacyImporter,
+  importLegacyFoldersFromPage,
+  readLegacyPageFolders,
+} from './folders/legacy-import';
+import { createPendingFilingController } from './folders/pending-filing';
+import { currentId, currentRef, nativeChats, openChat, sideSelector, validChatUrl } from './gemini';
+import { extractConversationIdFromHref } from './identity';
 import { attachTitleTooltip } from './title-tooltip';
 import { button, dialog, icon, menu, node, notice, run, saveFile, surface } from './ui';
-type Pending = {
-  scope: string;
-  folder: string;
-  from: string;
-  known?: string[];
-  sent: boolean;
-  prompt?: string;
-  created: number;
-};
+
 const scopeId = (s: Scope) => JSON.stringify([s.folder, s.personal, s.route]);
+
 export function createSidebar(
   getScope: () => Scope,
   signal: AbortSignal,
@@ -39,73 +35,84 @@ export function createSidebar(
 ) {
   const s = surface('folders');
   const titleTip = attachTitleTooltip(s.root, signal);
+  const filedRows = createFiledRowsController();
+
   let state = emptyFolders(),
     loaded = '',
     ticket = 0,
     failure = '',
     folded = false,
     narrow = false,
-    pending: Pending | null = null;
-  let pendingRevision = 0,
-    busy = false,
-    firstPending = true,
     activeChatId = currentId() ?? '';
+
+  let observedNav: Element | null = null;
+  let observedNavWidth: number | undefined;
+  const resizeObserver =
+    typeof ResizeObserver === 'function'
+      ? new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            if (entry.target === observedNav) {
+              observedNavWidth = entry.contentRect.width;
+              const nextNarrow = computeNarrow(observedNav);
+              if (narrow !== nextNarrow) {
+                narrow = nextNarrow;
+                render();
+              }
+            }
+          }
+        })
+      : null;
+
+  function bindNavResize(nav: Element | null) {
+    if (nav === observedNav) return;
+    if (observedNav) resizeObserver?.unobserve(observedNav);
+    observedNav = nav;
+    observedNavWidth = undefined;
+    if (nav) resizeObserver?.observe(nav);
+  }
+
+  function computeNarrow(nav: Element | null): boolean {
+    if (!nav) return false;
+    if (nav.matches('.collapsed') || nav.querySelector('bard-sidenav.collapsed')) return true;
+    const width = observedNavWidth ?? nav.getBoundingClientRect().width;
+    return width > 0 && width < 120;
+  }
+
   const context = () => scopeId(getScope());
   const current = (id: string) => id === context() && !signal.aborted;
   const checked = (key: string) => {
     if (!current(key))
       throw new Error(uiText('The account changed. Select again.', '帐号已切换，请重新选择'));
   };
-  let legacyChecked = false;
-  function readLegacyPageFolders() {
-    const found: ReturnType<typeof emptyFolders>[] = [];
-    const seenKeys = new Set<string>();
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k || seenKeys.has(k)) continue;
-        if (!/^gvFolderData(?::acct:[a-z0-9]+)?$/.test(k)) continue;
-        seenKeys.add(k);
-        const raw = localStorage.getItem(k);
-        if (!raw) continue;
-        const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.folders) && parsed.folders.length) found.push(parsed);
-      }
-      if (!found.length) {
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (!k || !/^gvBackup_folders/.test(k)) continue;
-          const raw = localStorage.getItem(k);
-          if (!raw) continue;
-          const env = JSON.parse(raw);
-          const data = env?.data;
-          if (data && Array.isArray(data.folders) && data.folders.length) found.push(data);
-        }
-      }
-    } catch {
-      /* Ignore unreadable localStorage entries. */
+
+  async function mutate(change: FolderChange, id: string) {
+    checked(id);
+    const key = getScope().folder;
+    if (!key) throw new Error(uiText('Identifying Gemini account', '正在识别 Gemini 帐号'));
+    const version = ++ticket;
+    const data = await folderRequest(key, change);
+    if (current(id) && version === ticket) {
+      state = data;
+      failure = '';
+      render();
     }
-    return found;
   }
-  async function tryAutoImportLegacyFolders(id: string) {
-    if (legacyChecked || state.folders.length > 0) return;
-    legacyChecked = true;
-    const stored = await chrome.storage.local.get('dagVoyagerFoldersImported');
-    if (stored.dagVoyagerFoldersImported || !current(id)) return;
-    const sources = readLegacyPageFolders();
-    if (!sources.length) return;
-    for (const data of sources) {
-      await mutate({ type: 'merge', payload: exchange(data) }, id);
-    }
-    await chrome.storage.local.set({ dagVoyagerFoldersImported: true });
-    if (state.folders.length)
-      notice(
-        uiText(
-          `Imported existing folders: ${state.folders.length}`,
-          `已导入本地旧文件夹 ${state.folders.length} 个`,
-        ),
-      );
-  }
+
+  const tryAutoImportLegacy = createAutoLegacyImporter({
+    getState: () => state,
+    isCurrent: current,
+    mutate,
+  });
+
+  const pendingFiling = createPendingFilingController({
+    getScope,
+    getContextId: context,
+    ensureCurrent: checked,
+    getState: () => state,
+    mutate,
+    signal,
+  });
+
   async function read() {
     const id = context(),
       key = getScope().folder,
@@ -123,7 +130,7 @@ export function createSidebar(
         state = data;
         failure = '';
         render();
-        if (!state.folders.length) void tryAutoImportLegacyFolders(id);
+        if (!state.folders.length) void tryAutoImportLegacy(id);
       }
     } catch (e) {
       if (version === ticket && current(id)) {
@@ -132,18 +139,7 @@ export function createSidebar(
       }
     }
   }
-  async function mutate(change: FolderChange, id: string) {
-    checked(id);
-    const key = getScope().folder;
-    if (!key) throw new Error(uiText('Identifying Gemini account', '正在识别 Gemini 帐号'));
-    const version = ++ticket;
-    const data = await folderRequest(key, change);
-    if (current(id) && version === ticket) {
-      state = data;
-      failure = '';
-      render();
-    }
-  }
+
   function naming(
     folder?: Folder,
     parent: string | null = null,
@@ -187,11 +183,13 @@ export function createSidebar(
     input.focus();
     input.select();
   }
+
   function currentFolderOf(ref: ConversationReference) {
     for (const [fid, refs] of Object.entries(state.folderContents))
       if (refs.some((c) => c.conversationId === ref.conversationId)) return fid;
     return null;
   }
+
   function selectFolder(ref: ConversationReference) {
     const id = context(),
       assignedId = currentFolderOf(ref),
@@ -276,6 +274,7 @@ export function createSidebar(
     right.append(button(uiText('Cancel', '取消'), d.close, { cls: 'secondary' }));
     d.foot.append(left, right);
   }
+
   function addChats(folder: Folder) {
     const id = context(),
       d = dialog(uiText(`Add to “${folder.name}”`, `添加到「${folder.name}」`), { wide: true }),
@@ -386,6 +385,7 @@ export function createSidebar(
     d.foot.append(meta, right);
     if (opts.length) filter.focus();
   }
+
   function removeFolder(f: Folder) {
     const id = context(),
       d = dialog(uiText(`Remove “${f.name}”?`, `移除「${f.name}」？`));
@@ -411,6 +411,7 @@ export function createSidebar(
       ),
     );
   }
+
   function transfer() {
     const id = context(),
       d = dialog(uiText('Import folders', '导入文件夹'));
@@ -454,9 +455,7 @@ export function createSidebar(
         button(
           uiText('Import legacy folders found on this page', '导入当前页面残留的旧文件夹副本'),
           async () => {
-            for (const data of sources)
-              await mutate({ type: 'merge', payload: exchange(data) }, id);
-            await chrome.storage.local.set({ dagVoyagerFoldersImported: true });
+            await importLegacyFoldersFromPage(sources, id, mutate);
             d.close();
             notice(uiText('Legacy folders imported', '已导入旧文件夹副本'));
           },
@@ -464,200 +463,92 @@ export function createSidebar(
         ),
       );
   }
-  function setPending(value: Pending | null) {
-    pendingRevision++;
-    pending = value;
-    return request('pending', { value });
-  }
-  let lastComposerText = '';
-  const normalizePrompt = (text: string) =>
-    text
-      .replace(/\u200b/g, '')
-      .trim()
-      .replace(/\s+/g, ' ');
-  async function begin(folder: string) {
-    const id = context();
-    if (!document.querySelector(newSelector))
-      throw new Error(uiText('Expand the Gemini sidebar first', '请先展开 Gemini 侧栏'));
-    const known = [...nativeChats(getScope().route).keys()];
-    lastComposerText = '';
-    await setPending({
-      scope: id,
-      folder,
-      from: currentId() ?? '',
-      known,
-      sent: false,
-      created: Date.now(),
-    });
-    checked(id);
-    openNew();
-    const folderName = state.folders.find((f) => f.id === folder)?.name ?? '';
-    notice(
-      uiText(
-        `The next new chat will be added to “${folderName}”`,
-        `下一段新对话会加入「${folderName}」`,
-      ),
-    );
-  }
-  function markSend(allowEmpty = false) {
-    if (!pending || pending.scope !== context() || !newChat()) return;
-    const live = normalizePrompt(composerText(editor()));
-    const value = live || lastComposerText;
-    if (value) {
-      lastComposerText = '';
-      void setPending({ ...pending, sent: true, prompt: hashString(value) });
-    } else if (allowEmpty && !pending.sent) {
-      void setPending({ ...pending, sent: true });
-    }
-  }
-  document.addEventListener(
-    'input',
-    (e) => {
-      if (!pending || pending.sent || !newChat()) return;
-      const ed = editor();
-      if (!ed || !ed.contains(e.target as Node)) return;
-      const value = normalizePrompt(composerText(ed));
-      if (value) lastComposerText = value;
-    },
-    { capture: true, signal },
-  );
-  window.addEventListener(
-    'pointerdown',
-    (e) => {
-      const el = e.target;
-      if (!(el instanceof Element)) return;
-      const sendBtn = el.closest<HTMLButtonElement>(sendSelector);
-      if (sendBtn && !sendBtn.disabled && sendBtn.getAttribute('aria-disabled') !== 'true') {
-        markSend(true);
-      }
-    },
-    { capture: true, signal },
-  );
-  window.addEventListener(
-    'click',
-    (e) => {
-      const el = e.target;
-      if (!(el instanceof Element)) return;
-      const sendBtn = el.closest<HTMLButtonElement>(sendSelector);
-      if (sendBtn) {
-        if (!sendBtn.disabled && sendBtn.getAttribute('aria-disabled') !== 'true') markSend(true);
-        return;
-      }
-      if (e.isTrusted && el.closest(sideSelector) && pending) {
-        const navLink = el.closest<HTMLAnchorElement>('a[href]');
-        if (
-          navLink &&
-          !navLink.matches(newSelector) &&
-          !navLink.closest('[data-test-id="new-chat-button"]')
-        ) {
-          lastComposerText = '';
-          void setPending(null);
-        }
-      }
-    },
-    { capture: true, signal },
-  );
-  window.addEventListener(
-    'keydown',
-    (e) => {
-      if (
-        e.key === 'Enter' &&
-        !e.shiftKey &&
-        !e.isComposing &&
-        e.keyCode !== 229 &&
-        editor()?.contains(e.target as Node)
-      )
-        markSend();
-    },
-    { capture: true, signal },
-  );
-  window.addEventListener(
-    'submit',
-    (e) => {
-      if (e.target instanceof Element && e.target.contains(editor() ?? null)) markSend(true);
-    },
-    { capture: true, signal },
-  );
-  function reconcilePending() {
-    if (firstPending) {
-      firstPending = false;
-      const rev = pendingRevision;
-      void request<Pending | null>('pending')
-        .then((val) => {
-          if (rev !== pendingRevision || signal.aborted) return;
-          pending = val;
-          reconcilePending();
-        })
-        .catch(() => {});
-    }
-    if (!pending || busy || pending.scope !== context() || !pending.sent) return;
-    const ref = currentRef(getScope().route);
-    if (!ref || ref.conversationId === pending.from) return;
-    if (pending.known?.includes(ref.conversationId)) return;
-    const first = document.querySelector<HTMLElement>(questionSelector);
-    if (!first) return;
-    if (pending.prompt && hashString(normalizePrompt(questionText(first))) !== pending.prompt)
-      return;
-    busy = true;
-    const item = pending;
-    const folderName = state.folders.find((f) => f.id === item.folder)?.name ?? '';
-    void mutate({ type: 'place', folder: item.folder, ref }, item.scope)
-      .then(() => {
-        if (folderName) notice(uiText(`Added to “${folderName}”`, `已加入「${folderName}」`));
-        if (pending === item) return setPending(null);
-      })
-      .catch((e) => {
-        notice(String(e));
-        if (pending === item) void setPending(null);
-      })
-      .finally(() => {
-        busy = false;
+
+  function buildBranch(folderId: string, depth: number, items: ConversationReference[]) {
+    const branch = node('div', 'folder-branch');
+    branch.dataset.branchFor = folderId;
+    branch.style.marginInlineStart = Math.min(depth, 5) * 10 + 13 + 'px';
+    for (const ref of items) {
+      const item = node('div', 'row chat-row');
+      item.dataset.chatId = ref.conversationId;
+      const isCurrent = !!activeChatId && ref.conversationId === activeChatId;
+      if (isCurrent) item.setAttribute('data-active', '');
+      const link = button(
+        ref.title || uiText('Chat', '对话'),
+        () => openChat(ref, getScope().route),
+        { cls: 'grow filed' },
+      );
+      link.removeAttribute('title');
+      if (isCurrent) link.setAttribute('aria-current', 'page');
+      const act = button(uiText('Add to folder', '加入文件夹'), () => selectFolder(ref), {
+        icon: 'more',
+        small: true,
+        cls: 'reveal',
       });
-  }
-  let filedIds = new Set<string>();
-  let hiddenRows = new Set<Element>();
-  function syncFiledRows(list: Element | null) {
-    const next = new Set<Element>();
-    if (list && filedIds.size) {
-      for (const link of list.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-        if (link.origin !== location.origin) continue;
-        const id = extractConversationIdFromHref(link.pathname);
-        if (!id || !filedIds.has(id)) continue;
-        const row = link.closest(
-          'gem-nav-list-item[data-test-id="conversation"],conversation-list-item,li,[data-test-id="conversation-item"],.conversation-items-container',
-        );
-        const target = row && list.contains(row) && row !== list ? row : link;
-        next.add(target);
-        const actions = target.nextElementSibling;
-        if (actions?.matches('.conversation-actions-container')) next.add(actions);
-      }
+      item.append(link, act);
+      branch.append(item);
     }
-    for (const row of next) {
-      if (!row.hasAttribute('data-dag-filed-row')) row.setAttribute('data-dag-filed-row', '');
-    }
-    for (const row of hiddenRows) {
-      if (!next.has(row)) row.removeAttribute('data-dag-filed-row');
-    }
-    hiddenRows = next;
+    return branch;
   }
-  const chatListSelector =
-    'conversations-list,[data-test-id="conversations-list"],.chat-history-list';
-  const allSectionSelector = 'expandable-section[data-test-id="chats-expandable-section"]';
-  function allList(container: Element | null) {
-    const section = container?.querySelector(allSectionSelector);
-    return (
-      section?.querySelector(chatListSelector) ??
-      section ??
-      container?.querySelector(chatListSelector) ??
-      null
-    );
+
+  async function toggleFolderInPlace(
+    folder: Folder,
+    depth: number,
+    row: HTMLElement,
+    toggleBtn: HTMLButtonElement,
+    chev: HTMLElement,
+    scopeCtx: string,
+  ) {
+    checked(scopeCtx);
+    const key = getScope().folder;
+    if (!key) throw new Error(uiText('Identifying Gemini account', '正在识别 Gemini 帐号'));
+
+    const hasChildFolders = state.folders.some((child) => child.parentId === folder.id);
+    if (hasChildFolders) {
+      await mutate({ type: 'expand', id: folder.id, value: folder.isExpanded === false }, scopeCtx);
+      s.root
+        .querySelector<HTMLButtonElement>(
+          `.folder-row[data-folder-id="${CSS.escape(folder.id)}"] .folder-toggle`,
+        )
+        ?.focus();
+      return;
+    }
+
+    const nextExpanded = folder.isExpanded === false;
+    folder.isExpanded = nextExpanded;
+    toggleBtn.setAttribute('aria-expanded', String(nextExpanded));
+    chev.replaceChildren(icon(nextExpanded ? 'down' : 'arrow'));
+
+    const items = state.folderContents[folder.id] ?? [];
+    const existingBranch =
+      row.nextElementSibling instanceof HTMLElement &&
+      row.nextElementSibling.dataset.branchFor === folder.id
+        ? row.nextElementSibling
+        : null;
+
+    if (!nextExpanded) {
+      if (existingBranch) existingBranch.hidden = true;
+    } else if (existingBranch) {
+      existingBranch.hidden = false;
+    } else if (items.length) {
+      row.after(buildBranch(folder.id, depth, items));
+    }
+
+    const version = ++ticket;
+    const persisted = await folderRequest(key, {
+      type: 'expand',
+      id: folder.id,
+      value: nextExpanded,
+    });
+    if (current(scopeCtx) && version === ticket) {
+      state = persisted;
+    }
   }
+
   function render() {
     titleTip.hide();
-    filedIds = new Set(
-      Object.values(state.folderContents).flatMap((refs) => refs.flatMap(conversationKeys)),
-    );
-    syncFiledRows(allList(document.querySelector(sideSelector)));
+    filedRows.updateFiledSet(state);
+    filedRows.sync(resolveAllChatsContainer(document.querySelector(sideSelector)));
     const id = context();
     const area = node('div', 'folder-area'),
       top = node('div', 'folder-heading'),
@@ -760,27 +651,26 @@ export function createSidebar(
     if (!failure)
       for (const { folder: f, depth } of folderTree(state)) {
         const row = node('div', 'row folder-row');
+        row.dataset.folderId = f.id;
         row.style.paddingInlineStart = Math.min(depth, 5) * 10 + 'px';
         const items = state.folderContents[f.id] ?? [];
         const expanded = f.isExpanded !== false;
-        const toggle = button(
-          f.name,
-          () => mutate({ type: 'expand', id: f.id, value: !expanded }, id),
-          { cls: 'grow folder-toggle' },
-        );
+        const chev = node('span', 'folder-chevron');
+        chev.append(icon(expanded ? 'down' : 'arrow'));
+        const toggle = button(f.name, () => toggleFolderInPlace(f, depth, row, toggle, chev, id), {
+          cls: 'grow folder-toggle',
+        });
         const iconSlot = node('span', 'folder-icon-slot');
         const glyph = node('span', 'folder-glyph');
         glyph.append(icon('folder'));
-        const chev = node('span', 'folder-chevron');
-        chev.append(icon(expanded ? 'down' : 'arrow'));
         iconSlot.append(glyph, chev);
         toggle.replaceChildren(iconSlot, node('span', 'truncate', f.name));
         toggle.setAttribute('aria-expanded', String(expanded));
-        const more = button(
+        const rowMore = button(
           uiText(`Actions for ${f.name}`, `${f.name}的操作`),
           () =>
-            menu(more, [
-              [uiText('Start a chat here', '在这里开新对话'), () => begin(f.id)],
+            menu(rowMore, [
+              [uiText('Start a chat here', '在这里开新对话'), () => pendingFiling.begin(f.id)],
               [uiText('Add existing chats', '添加已有对话'), () => addChats(f)],
               [uiText('Create subfolder', '创建子文件夹'), () => naming(undefined, f.id)],
               [uiText('Rename', '重命名'), () => naming(f)],
@@ -790,7 +680,7 @@ export function createSidebar(
         );
         row.append(toggle);
         if (items.length) row.append(node('span', 'folder-count', String(items.length)));
-        row.append(more);
+        row.append(rowMore);
         toggle.draggable = true;
         toggle.title = uiText('Drag to reorder folders at this level', '拖动调整同级文件夹顺序');
         toggle.addEventListener('dragstart', (e) => {
@@ -854,42 +744,66 @@ export function createSidebar(
         });
         contents.append(row);
         if (!expanded || !items.length) continue;
-        const branch = node('div', 'folder-branch');
-        branch.style.marginInlineStart = Math.min(depth, 5) * 10 + 13 + 'px';
-        for (const ref of items) {
-          const item = node('div', 'row chat-row');
-          item.dataset.chatId = ref.conversationId;
-          const isCurrent = !!activeChatId && ref.conversationId === activeChatId;
-          if (isCurrent) item.setAttribute('data-active', '');
-          const link = button(
-            ref.title || uiText('Chat', '对话'),
-            () => openChat(ref, getScope().route),
-            {
-              cls: 'grow filed',
-            },
-          );
-          link.removeAttribute('title');
-          if (isCurrent) link.setAttribute('aria-current', 'page');
-          const act = button(uiText('Add to folder', '加入文件夹'), () => selectFolder(ref), {
-            icon: 'more',
-            small: true,
-            cls: 'reveal',
-          });
-          item.append(link, act);
-          branch.append(item);
-        }
-        contents.append(branch);
+        contents.append(buildBranch(f.id, depth, items));
       }
     s.root.replaceChildren(area);
   }
+
+  function sameRenderedFolders(a: FolderData, b: FolderData): boolean {
+    if (a.folders.length !== b.folders.length) return false;
+    if (Object.keys(a.folderContents).length !== Object.keys(b.folderContents).length) return false;
+    for (let i = 0; i < a.folders.length; i++) {
+      const fa = a.folders[i]!;
+      const fb = b.folders[i]!;
+      if (
+        fa.id !== fb.id ||
+        fa.name !== fb.name ||
+        fa.parentId !== fb.parentId ||
+        fa.sortIndex !== fb.sortIndex ||
+        Boolean(fa.pinned) !== Boolean(fb.pinned) ||
+        (fa.isExpanded !== false) !== (fb.isExpanded !== false)
+      ) {
+        return false;
+      }
+      const ca = a.folderContents[fa.id] ?? [];
+      const cb = b.folderContents[fa.id] ?? [];
+      if (ca.length !== cb.length) return false;
+      for (let j = 0; j < ca.length; j++) {
+        const ia = ca[j]!;
+        const ib = cb[j]!;
+        if (
+          ia.conversationId !== ib.conversationId ||
+          ia.url !== ib.url ||
+          ia.title !== ib.title ||
+          Boolean(ia.customTitle) !== Boolean(ib.customTitle)
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
     const key = getScope().folder;
     if (area !== 'local' || !key || !changes[key]) return;
-    if (changes[key].newValue) {
+    const rawNext = changes[key].newValue;
+    if (rawNext) {
       try {
-        localStorage.setItem(key, JSON.stringify(changes[key].newValue));
+        localStorage.setItem(key, JSON.stringify(rawNext));
       } catch {
         /* Durable extension storage is authoritative. */
+      }
+      if (!failure && loaded === context()) {
+        try {
+          const incoming = decodeFolders(rawNext);
+          if (sameRenderedFolders(state, incoming)) {
+            state = incoming;
+            return;
+          }
+        } catch {
+          /* Fall through to full read/recovery on malformed payloads. */
+        }
       }
     }
     void read();
@@ -897,29 +811,29 @@ export function createSidebar(
   chrome.storage.onChanged.addListener(changed);
   signal.addEventListener('abort', () => {
     if (chrome.runtime?.id) chrome.storage.onChanged.removeListener(changed);
-    syncFiledRows(null);
+    resizeObserver?.disconnect();
+    filedRows.sync(null);
     s.el.remove();
   });
+
   return {
     render,
     sync() {
       const nav = document.querySelector(sideSelector);
+      bindNavResize(nav);
       const container = nav?.querySelector('side-navigation-content') ?? nav;
       if (!container) {
         s.el.remove();
         return;
       }
-      const chats = allList(container);
-      if (loaded === context()) syncFiledRows(chats);
+      const chats = resolveAllChatsContainer(container);
+      if (loaded === context()) filedRows.sync(chats);
       const anchor =
-        container.querySelector(allSectionSelector) ??
+        container.querySelector(ALL_SECTION_SELECTOR) ??
         chats?.closest('expandable-section') ??
         chats ??
         container.querySelectorAll('mat-nav-list')[1];
-      const nextNarrow =
-        !!nav?.matches('.collapsed') ||
-        !!nav?.querySelector('bard-sidenav.collapsed') ||
-        (!!nav && nav.getBoundingClientRect().width > 0 && nav.getBoundingClientRect().width < 120);
+      const nextNarrow = computeNarrow(nav);
       s.el.toggleAttribute('data-section-peer', !!anchor?.matches('expandable-section'));
       // The chat list lives inside All. Mount beside its section so All can close independently.
       if (anchor) {
@@ -943,7 +857,7 @@ export function createSidebar(
         }
       }
       if (loaded !== context()) void read();
-      reconcilePending();
+      pendingFiling.reconcile();
     },
     moveCurrent() {
       const ref = currentRef(getScope().route);

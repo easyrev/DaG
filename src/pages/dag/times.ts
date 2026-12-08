@@ -190,9 +190,13 @@ export function messageTools(account: () => string | null, signal: AbortSignal) 
       if (labels.size) draw();
       return;
     }
-    const active = [...document.querySelectorAll<HTMLElement>(stopSelector)].some(
-      (el) => el.getBoundingClientRect().width > 0 && !el.closest('[hidden],[aria-hidden="true"]'),
-    );
+    const hasStop = document.querySelector<HTMLElement>(stopSelector);
+    const active = hasStop
+      ? [...document.querySelectorAll<HTMLElement>(stopSelector)].some(
+          (el) =>
+            !el.closest('[hidden],[aria-hidden="true"]') && el.getBoundingClientRect().width > 0,
+        )
+      : false;
     if (pending) {
       const same =
         pending.account === account() &&

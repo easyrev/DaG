@@ -51,6 +51,8 @@ const UNICODE_SINGLE_ARROW = /^[\u2190-\u21ff\u27f0-\u27ff\u2900-\u297f]$/u;
 const LABELED_ARROW_TEX =
   /^\\x(?:left|right|leftright)arrow(?:\[[^\]]*\])?\{(?:[^{}]|\{[^{}]*\})*\}$/;
 
+const taggedMathCache = new WeakMap<HTMLElement, string>();
+
 export function isDisplayFormula(node: HTMLElement): boolean {
   return Boolean(node.closest(BLOCK_MATH) || node.querySelector('math[display="block"]'));
 }
@@ -122,8 +124,14 @@ async function writeClipboard(content: string): Promise<void> {
 }
 
 export function markFormulaArrows(scopeRoot: ParentNode = document): void {
-  for (const mathNode of scopeRoot.querySelectorAll<HTMLElement>('[data-math]')) {
+  const nodes =
+    scopeRoot instanceof HTMLElement && scopeRoot.hasAttribute('data-math')
+      ? [scopeRoot, ...scopeRoot.querySelectorAll<HTMLElement>('[data-math]')]
+      : scopeRoot.querySelectorAll<HTMLElement>('[data-math]');
+  for (const mathNode of nodes) {
     const tex = mathNode.getAttribute('data-math') ?? '';
+    if (taggedMathCache.get(mathNode) === tex) continue;
+    taggedMathCache.set(mathNode, tex);
     const decorative = isPresentationalArrow(mathNode, tex);
     mathNode.toggleAttribute(DECORATIVE_ATTR, decorative);
     mathNode.closest<HTMLElement>('.math-inline')?.toggleAttribute(DECORATIVE_ATTR, decorative);
@@ -158,7 +166,7 @@ export function watchFormulas(signal: AbortSignal, enabled: () => boolean = () =
     { capture: true, signal },
   );
 
-  return () => {
-    if (document.querySelector(FORMULA_CANDIDATE)) markFormulaArrows(document);
+  return (scopeRoot: ParentNode = document) => {
+    if (scopeRoot.querySelector(FORMULA_CANDIDATE)) markFormulaArrows(scopeRoot);
   };
 }

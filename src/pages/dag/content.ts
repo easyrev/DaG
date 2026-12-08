@@ -15,18 +15,28 @@ import { watchReading } from './reading';
 import { createSidebar } from './sidebar';
 import { messageTools } from './times';
 import { button, dark, notice, surface } from './ui';
+
 const replaced = 'dag:content-replaced';
+const RESPONSE_HOST_SELECTOR =
+  'model-response,section[data-test-id="model-response"],[data-message-author-role="assistant"],article[data-author="assistant"],response-container';
+
 window.dispatchEvent(new Event(replaced));
 for (const el of document.querySelectorAll('[data-dag-ui]'))
   if (el.localName.startsWith('dag-')) el.remove();
 for (const el of document.querySelectorAll('[data-dag-source-hidden]'))
   el.removeAttribute('data-dag-source-hidden');
+
 const lifetime = new AbortController(),
   signal = lifetime.signal;
+
 let prefsReady = false,
   scheduled = 0,
-  account: string | null = null;
+  account: string | null = null,
+  structuralDirty = true,
+  dirtyStreamingTurn: HTMLElement | null = null;
+
 const flags: Record<FeatureKey, boolean> = { ...featureDefaults };
+
 const stopReading = watchReading((s, v) => {
   const props = {
     body: ['--dag-body', v + 'px'],
@@ -36,23 +46,28 @@ const stopReading = watchReading((s, v) => {
   };
   document.documentElement.style.setProperty(props[s][0], props[s][1]);
 });
+
 const getScope = () => scopes(location.pathname, account, {}, false);
 // Destructive or delayed writes re-check the live account control before every operation.
 const liveScope = () => scopes(location.pathname, accountEmail(document), {}, false);
 const personal = () => liveScope().personal;
+
 const model = manageModel(personal, signal),
   usage = usagePanel(getScope, signal),
   draft = watchDrafts(personal, signal),
   recovery = draftRecovery(personal, signal);
+
 const openExport = () => import('./export-ui').then((m) => m.exportDialog(getScope().route));
 const openBatch = () => import('./delete').then((m) => m.batchDelete(liveScope, signal));
 const sidebar = createSidebar(liveScope, signal, recovery.open);
 const outline = directory(personal, signal);
 const tools = messageTools(personal, signal);
 const formulas = watchFormulas(signal, () => flags.dagFormula);
+
 let diagram: typeof import('./diagrams') | undefined,
   loading = false,
   inline: ReturnType<typeof surface> | undefined;
+
 function panelActions() {
   const host = document.querySelector<HTMLElement>(
     'deep-research-immersive-panel,immersive-editor',
@@ -88,33 +103,51 @@ function panelActions() {
   if (header) header.append(inline.el);
   else host.prepend(inline.el);
 }
+
 function sync() {
   scheduled = 0;
   if (signal.aborted || !prefsReady) return;
-  account = accountEmail(document);
+
+  const fullPass = structuralDirty || !account || !dirtyStreamingTurn?.isConnected;
+  const targetRoot: ParentNode = fullPass ? document : dirtyStreamingTurn!;
+  structuralDirty = false;
+  dirtyStreamingTurn = null;
+
+  if (fullPass) {
+    account = accountEmail(document);
+  }
+
   const share = sharedPage(),
     chat = chatPage();
-  if (!share) {
-    sidebar.sync();
-    usage.sync(flags.dagUsage);
+
+  if (fullPass) {
+    if (!share) {
+      sidebar.sync();
+      usage.sync(flags.dagUsage);
+    }
+    recovery.sync();
+    draft();
+    model.sync();
+    panelActions();
   }
-  recovery.sync();
-  draft();
-  model.sync();
+
   const all = chat || share ? turns() : [];
-  outline(all, flags.dagOutline);
+  if (fullPass) {
+    outline(all, flags.dagOutline);
+  }
   tools(all, flags.dagTime, flags.dagNotify);
+
   document.documentElement.toggleAttribute('data-dag-formula-off', !flags.dagFormula);
-  if (flags.dagFormula) formulas();
-  panelActions();
+  if (flags.dagFormula) formulas(targetRoot);
+
   if (!flags.dagMermaid) {
     diagram?.stopDiagrams();
   } else if (diagram) {
-    diagram.locateDiagrams();
+    diagram.locateDiagrams(targetRoot);
   } else if (
     !loading &&
-    document.querySelector(
-      'message-content pre code,.markdown pre code,code-block pre code,section[data-test-id="model-response"] pre code',
+    targetRoot.querySelector(
+      'message-content pre code,.markdown pre code,code-block pre code,section[data-test-id="model-response"] pre code,pre code',
     )
   ) {
     loading = true;
@@ -124,31 +157,50 @@ function sync() {
     });
   }
 }
-function schedule() {
+
+function schedule(forceFull = false) {
+  if (forceFull) structuralDirty = true;
   if (!scheduled && !signal.aborted) scheduled = window.setTimeout(sync, 110);
 }
+
 const observer = new MutationObserver((records) => {
   let hostChanged = false;
   for (const record of records) {
-    // The 1.0.0 content script can remount its own empty-marked controls after any update.
-    for (const node of record.addedNodes)
+    for (const added of record.addedNodes)
       if (
-        node instanceof HTMLElement &&
-        node.localName.startsWith('dag-') &&
-        node.dataset.dagUi === ''
+        added instanceof HTMLElement &&
+        added.localName.startsWith('dag-') &&
+        added.dataset.dagUi === ''
       )
-        node.remove();
-    if (hostChanged) continue;
+        added.remove();
+
     const el = record.target instanceof Element ? record.target : record.target.parentElement;
-    if (!el?.closest('[data-dag-ui]'))
-      hostChanged =
-        record.type !== 'childList' ||
-        [...record.addedNodes, ...record.removedNodes].some(
-          (node) => !(node instanceof HTMLElement && node.hasAttribute('data-dag-ui')),
-        );
+    if (el?.closest('[data-dag-ui]')) continue;
+
+    const relevant =
+      record.type !== 'childList' ||
+      [...record.addedNodes, ...record.removedNodes].some(
+        (n) => !(n instanceof HTMLElement && n.hasAttribute('data-dag-ui')),
+      );
+    if (!relevant) continue;
+
+    hostChanged = true;
+    if (structuralDirty) continue;
+
+    const responseHost = el?.closest<HTMLElement>(RESPONSE_HOST_SELECTOR) ?? null;
+    if (!responseHost || record.type === 'attributes') {
+      structuralDirty = true;
+      dirtyStreamingTurn = null;
+    } else if (!dirtyStreamingTurn) {
+      dirtyStreamingTurn = responseHost;
+    } else if (dirtyStreamingTurn !== responseHost) {
+      structuralDirty = true;
+      dirtyStreamingTurn = null;
+    }
   }
   if (hostChanged) schedule();
 });
+
 observer.observe(document.body, {
   subtree: true,
   childList: true,
@@ -156,6 +208,7 @@ observer.observe(document.body, {
   attributes: true,
   attributeFilter: ['aria-label', 'aria-expanded', 'data-email', 'href'],
 });
+
 let theme: boolean | undefined;
 function syncTheme() {
   const d = dark();
@@ -163,8 +216,9 @@ function syncTheme() {
     theme = d;
     for (const el of document.querySelectorAll('[data-dag-ui]')) el.toggleAttribute('data-dark', d);
   }
-  schedule();
+  schedule(true);
 }
+
 const themeObserver = new MutationObserver(syncTheme);
 themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 themeObserver.observe(document.documentElement, {
@@ -172,9 +226,10 @@ themeObserver.observe(document.documentElement, {
   attributeFilter: ['data-theme', 'class'],
 });
 matchMedia('(prefers-color-scheme:dark)').addEventListener('change', syncTheme, { signal });
-window.addEventListener('popstate', schedule, { signal });
-window.addEventListener('pageshow', schedule, { signal });
-window.navigation?.addEventListener('currententrychange', schedule, { signal });
+window.addEventListener('popstate', () => schedule(true), { signal });
+window.addEventListener('pageshow', () => schedule(true), { signal });
+window.navigation?.addEventListener('currententrychange', () => schedule(true), { signal });
+
 function applyLanguage(value: unknown) {
   const previous = uiLanguage();
   setLanguagePreference(value);
@@ -199,7 +254,7 @@ const changed = (c: Record<string, chrome.storage.StorageChange>, area: string) 
         flags[k] = resolveFeatureFlag(k, c[k].newValue);
       }
   }
-  schedule();
+  schedule(true);
 };
 chrome.storage.onChanged.addListener(changed);
 void chrome.storage.local.get([...featureKeys, languageKey]).then((v) => {
@@ -207,8 +262,10 @@ void chrome.storage.local.get([...featureKeys, languageKey]).then((v) => {
   if (!settingsChanged.has(languageKey)) applyLanguage(v[languageKey]);
   for (const k of featureKeys) if (!settingsChanged.has(k)) flags[k] = resolveFeatureFlag(k, v[k]);
   prefsReady = true;
+  structuralDirty = true;
   sync();
 });
+
 const actions: Record<string, () => unknown> = {
   ping: () => true,
   status: async () => {
@@ -239,6 +296,7 @@ const actions: Record<string, () => unknown> = {
   },
   batch: openBatch,
 };
+
 const listener = (
   m: { dagAction?: string },
   _sender: chrome.runtime.MessageSender,
@@ -255,6 +313,7 @@ const listener = (
   return true;
 };
 chrome.runtime.onMessage.addListener(listener);
+
 function stop() {
   observer.disconnect();
   themeObserver.disconnect();
