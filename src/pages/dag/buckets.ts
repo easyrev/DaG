@@ -54,9 +54,15 @@ export function bucketKeys(key: string) {
   return [key, ...SLOTS.map((slot) => 'dagBackup_' + namespace + '_' + slot)];
 }
 
-function legacyBackupKeys(key: string) {
+export function legacyBackupKeys(key: string) {
+  if (!/^dagFolderData(?::acct:[a-z0-9]+)?$/.test(key))
+    throw new Error(uiText('Invalid folder storage location', '无效的文件夹存储位置'));
   const namespace = 'dag-folders' + key.slice('dagFolderData'.length);
   return SLOTS.map((slot) => 'gvBackup_' + namespace + '_' + slot);
+}
+
+export function mirrorBucketKeys(key: string) {
+  return [...bucketKeys(key), ...legacyBackupKeys(key)];
 }
 
 export function recoverBucket(

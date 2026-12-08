@@ -65,6 +65,7 @@ main > div:has(user-query, model-response, .conversation-container),
     schedule-annotation,
     schedule-annotation-v2,
     .remy-scheduled-task-confirmation-card-container,
+    .md-content > :not(#_),
     .md-content > *
   ) {
   max-width: var(--dag-width, 830px) !important;
@@ -80,12 +81,19 @@ main > div:has(user-query, model-response, .conversation-container),
   .user-query-container,
   user-query-content,
   user-query,
+  div[aria-label='User message'],
+  article[data-author='user'],
+  [data-message-author-role='user'],
   section[data-test-id='user-query'],
   model-response,
   .model-response,
   response-container,
   .response-container,
   .presented-response-container,
+  [aria-label='Gemini response'],
+  [data-message-author-role='assistant'],
+  [data-message-author-role='model'],
+  article[data-author='assistant'],
   section[data-test-id='model-response'],
   model-response:has(> .deferred-response-indicator),
   .response-container:has(img[src*='sparkle']),
@@ -103,7 +111,17 @@ main > div:has(user-query, model-response, .conversation-container),
     section[data-test-id='user-query'],
     section[data-test-id='model-response']
   )
-  :is(> *, > * > *),
+  > *,
+:is(
+    user-query,
+    model-response,
+    response-container,
+    section[data-test-id='user-query'],
+    section[data-test-id='model-response']
+  )
+  > *
+  > *,
+.conversation-container .md-content > :not(#_),
 .conversation-container .md-content > *,
 [data-message-author-role] {
   max-width: var(--dag-width, 830px) !important;

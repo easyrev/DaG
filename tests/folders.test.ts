@@ -201,4 +201,76 @@ describe('folder data and legacy compatibility', () => {
     await migrateAccountFolders();
     expect(stored.dagFolderData).toEqual(prior);
   });
+
+  it('restores a folder saved only in legacy page localStorage gvBackup_ via folderRequest', async () => {
+    const { folderRequest, pageCopies } = await import('../src/pages/dag/bridge');
+    localStorage.clear();
+    localStorage.setItem(
+      'gvBackup_dag-folders_primary',
+      JSON.stringify({ data: prior, metadata: { timestamp: 42 } }),
+    );
+    expect(pageCopies('dagFolderData').gvBackup_dag_folders_primary).toBeUndefined();
+    expect(pageCopies('dagFolderData')['gvBackup_dag-folders_primary']).toBeTruthy();
+
+    const stored: Record<string, unknown> = {};
+    const local = {
+      get: async (keys: string | string[]) => {
+        const list = Array.isArray(keys) ? keys : [keys];
+        return Object.fromEntries(list.map((k) => [k, stored[k]]));
+      },
+      set: async (v: object) => Object.assign(stored, v),
+    };
+    vi.stubGlobal('chrome', {
+      storage: { local },
+      runtime: {
+        sendMessage: async (msg: {
+          type: string;
+          key: string;
+          mirror?: Record<string, unknown>;
+        }) => {
+          const result = await transactBucket(msg.key, msg.mirror);
+          return { ok: true, value: result };
+        },
+      },
+    });
+
+    const restored = await folderRequest('dagFolderData');
+    expect(restored.folders).toHaveLength(2);
+    expect(restored).toEqual(prior);
+    localStorage.clear();
+  });
+
+  it('keeps every reading-width CSS selector valid and matches React model-response child wrappers', async () => {
+    const modName = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ modName)) as {
+      readFileSync: (path: string, encoding: string) => string;
+    };
+    const css = fs.readFileSync('src/pages/dag/width.css', 'utf8');
+    for (const block of css.replace(/\/\*[\s\S]*?\*\//g, '').split('}')) {
+      const selector = block.split('{')[0]?.trim();
+      if (!selector) continue;
+      expect(() => document.querySelectorAll(selector)).not.toThrow();
+    }
+    // Forbid relative combinators inside :is(...) which browsers silently discard.
+    expect(css).not.toMatch(/:is\(\s*>/);
+
+    document.body.innerHTML = `
+      <div data-chat-scrollport="true">
+        <article>
+          <div>
+            <section data-test-id="model-response">
+              <div class="react-reply-child"><div class="react-reply-grandchild">hi</div></div>
+            </section>
+          </div>
+        </article>
+      </div>
+    `;
+    const childSelector =
+      ":is(user-query, model-response, response-container, section[data-test-id='user-query'], section[data-test-id='model-response']) > *";
+    const grandchildSelector =
+      ":is(user-query, model-response, response-container, section[data-test-id='user-query'], section[data-test-id='model-response']) > * > *";
+    expect(css).toContain("section[data-test-id='model-response']");
+    expect(document.querySelector(childSelector)?.className).toBe('react-reply-child');
+    expect(document.querySelector(grandchildSelector)?.className).toBe('react-reply-grandchild');
+  });
 });
