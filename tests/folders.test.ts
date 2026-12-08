@@ -246,7 +246,21 @@ describe('folder data and legacy compatibility', () => {
       readFileSync: (path: string, encoding: string) => string;
     };
     const css = fs.readFileSync('src/pages/dag/width.css', 'utf8');
-    for (const block of css.replace(/\/\*[\s\S]*?\*\//g, '').split('}')) {
+    // Gemini caps this custom element itself; styling its children cannot widen the flow.
+    document.body.innerHTML =
+      '<model-response><div><div><div><spark-thinking-steps></spark-thinking-steps></div></div></div></model-response>';
+    const spark = document.querySelector('spark-thinking-steps')!;
+    const rules = css.replace(/\/\*[\s\S]*?\*\//g, '').split('}');
+    expect(
+      rules.some((block) => {
+        const [selector, declarations] = block.split('{');
+        return (
+          declarations?.includes('max-width: var(--dag-width, 830px) !important') &&
+          spark.matches(selector.trim())
+        );
+      }),
+    ).toBe(true);
+    for (const block of rules) {
       const selector = block.split('{')[0]?.trim();
       if (!selector) continue;
       expect(() => document.querySelectorAll(selector)).not.toThrow();

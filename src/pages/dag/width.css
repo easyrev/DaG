@@ -147,6 +147,12 @@ main
   margin-inline: auto !important;
 }
 
+/* Gemini caps the Spark host at 708px before laying out its step rows. */
+model-response spark-thinking-steps {
+  width: 100% !important;
+  max-width: var(--dag-width, 830px) !important;
+}
+
 /* Lift inner 760px/48rem column wrappers inside turns and task/thinking traces */
 :is(
     user-query,
