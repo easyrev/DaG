@@ -81,4 +81,22 @@ describe('formula click-to-copy', () => {
     expect(result.markdown).toContain('$x+1$');
     expect(result.markdown).toContain('$$y = 2x$$');
   });
+
+  it('memoizes tagged math nodes and supports scoped container scanning during streaming', async () => {
+    const { markFormulaArrows } = await import('../src/pages/dag/formula');
+    document.body.innerHTML = `
+      <div id="turn-1"><span class="math-inline" data-math="\\to"><span class="katex">→</span></span></div>
+      <div id="turn-2"><span class="math-inline" data-math="\\Rightarrow"><span class="katex">⇒</span></span></div>
+    `;
+    const first = document.querySelector<HTMLElement>('#turn-1 [data-math]')!;
+    const second = document.querySelector<HTMLElement>('#turn-2 [data-math]')!;
+    markFormulaArrows(document.getElementById('turn-2')!);
+    expect(first.hasAttribute('data-dag-formula-ignored')).toBe(false);
+    expect(second.hasAttribute('data-dag-formula-ignored')).toBe(true);
+
+    const toggleSpy = vi.spyOn(second, 'toggleAttribute');
+    markFormulaArrows(document);
+    expect(first.hasAttribute('data-dag-formula-ignored')).toBe(true);
+    expect(toggleSpy).not.toHaveBeenCalled();
+  });
 });

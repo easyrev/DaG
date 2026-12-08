@@ -1,16 +1,33 @@
 import { uiText } from './locale';
 import { button, node, surface } from './ui';
+
+const CODE_SELECTOR =
+  'message-content pre code,.markdown pre code,code-block pre code,.markdown-main-panel pre code,section[data-test-id="model-response"] pre code';
+const MERMAID_KEYWORD =
+  /^\s*(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|mindmap|pie|journey|timeline)\b/;
+
 const owners = new Map<Element, { source: string; ui: HTMLElement }>();
-export function locateDiagrams() {
-  for (const [block, entry] of owners)
+const nonMermaidCache = new WeakMap<HTMLElement, string>();
+
+export function locateDiagrams(scopeRoot: ParentNode = document) {
+  for (const [block, entry] of owners) {
     if (!block.isConnected) {
       entry.ui.remove();
       owners.delete(block);
     }
-  for (const code of document.querySelectorAll<HTMLElement>(
-    'message-content pre code,.markdown pre code,code-block pre code,.markdown-main-panel pre code,section[data-test-id="model-response"] pre code',
-  )) {
-    const block = code.closest<HTMLElement>('code-block') ?? code.closest('pre')!;
+  }
+  const candidates =
+    scopeRoot !== document && scopeRoot instanceof Element
+      ? scopeRoot.querySelectorAll<HTMLElement>('pre code')
+      : scopeRoot.querySelectorAll<HTMLElement>(CODE_SELECTOR);
+
+  for (const code of candidates) {
+    const source = code.textContent ?? '';
+    if (nonMermaidCache.get(code) === source) continue;
+    const block = code.closest<HTMLElement>('code-block') ?? code.closest('pre');
+    if (!block) continue;
+    if (owners.get(block)?.source === source) continue;
+
     const lang = (
       code.dataset.language ||
       code.className.match(/(?:language|lang)-([\w-]+)/)?.[1] ||
@@ -21,16 +38,17 @@ export function locateDiagrams() {
     )
       .trim()
       .toLowerCase();
-    const source = code.textContent ?? '';
-    if (
-      lang !== 'mermaid' &&
-      ((lang && !/^(code|text|plaintext)$/.test(lang)) ||
-        !/^\s*(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|mindmap|pie|journey|timeline)\b/.test(
-          source,
-        ))
-    )
+
+    const isMermaid =
+      lang === 'mermaid' ||
+      ((!lang || /^(code|text|plaintext)$/.test(lang)) && MERMAID_KEYWORD.test(source));
+
+    if (!isMermaid) {
+      nonMermaidCache.set(code, source);
       continue;
-    if (owners.get(block)?.source === source) continue;
+    }
+
+    nonMermaidCache.delete(code);
     owners.get(block)?.ui.remove();
     block.removeAttribute('data-dag-source-hidden');
     const s = surface('diagram'),
@@ -86,6 +104,7 @@ export function locateDiagrams() {
       });
   }
 }
+
 export function stopDiagrams() {
   for (const [block, item] of owners) {
     block.removeAttribute('data-dag-source-hidden');
