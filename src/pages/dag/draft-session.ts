@@ -16,6 +16,21 @@ export async function tabDraftSlot(account: string, tab: number, hint?: string) 
   return slot;
 }
 
+export async function rotateTabDraftSlot(account: string, tab: number) {
+  const session = chrome.storage.session;
+  const ownersKey = account + ':draft-owners';
+  const owners = {
+    ...(((await session.get(ownersKey))[ownersKey] ?? {}) as Record<string, number>),
+  };
+  for (const [slot, ownerTab] of Object.entries(owners)) {
+    if (ownerTab === tab) delete owners[slot];
+  }
+  const fresh = 'new-' + crypto.randomUUID();
+  owners[fresh] = tab;
+  await session.set({ [ownersKey]: owners });
+  return fresh;
+}
+
 export async function claimLegacyDraft(account: string, slotKey: string) {
   const legacyKey = account + ':draft:new';
   const values = await chrome.storage.local.get([legacyKey, slotKey]);

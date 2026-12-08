@@ -184,6 +184,7 @@ describe('chat drafts', () => {
   });
   it('persists periodically during continuous typing via max-wait and flushes on pause', async () => {
     vi.useFakeTimers();
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
     document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
     const editor = document.querySelector<HTMLElement>('.ql-editor')!;
     const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
@@ -348,13 +349,14 @@ describe('chat drafts', () => {
     expect(store['dag:acct:a:draft:history']).toBeUndefined();
   });
 
-  it('leaves the submitted draft intact when the user opens an existing conversation with identical text', async () => {
+  it('quarantines the new-chat slot while keeping unconfirmed recovery intact when opening an existing chat with identical text', async () => {
     document.body.innerHTML =
       '<div class="ql-editor" contenteditable="true"></div><a href="/app/history">History</a>';
     const box = document.querySelector<HTMLElement>('.ql-editor')!;
     const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
     sync();
     await settle();
+    const originalSlot = sessionStorage.getItem('dag:draft-slot:dag:acct:a')!;
     box.textContent = 'same wording';
     box.dispatchEvent(new Event('input', { bubbles: true }));
     box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -365,9 +367,88 @@ describe('chat drafts', () => {
     document.body.append(query);
     sync();
     await settle();
-    const slot = sessionStorage.getItem('dag:draft-slot:dag:acct:a');
-    expect(store['dag:acct:a:draft:' + slot]).toMatchObject({ text: 'same wording' });
+    const rotatedSlot = sessionStorage.getItem('dag:draft-slot:dag:acct:a')!;
+    expect(rotatedSlot).not.toBe(originalSlot);
     expect(store['dag:acct:a:unconfirmed-drafts']).toMatchObject([{ text: 'same wording' }]);
+    // Returning to a fresh /app conversation must not resurrect the already-submitted prompt.
+    query.remove();
+    history.pushState(null, '', '/app');
+    sync();
+    await settle();
+    expect(composerText(box)).toBe('');
+  });
+
+  it('never leaks an in-flight sent prompt when immediately clicking New chat or when @mention chips alter bubble text', async () => {
+    document.body.innerHTML =
+      '<a data-test-id="new-chat-button" href="/app">New chat</a><div class="ql-editor" contenteditable="true"></div>';
+    const newBtn = document.querySelector<HTMLAnchorElement>('[data-test-id="new-chat-button"]')!;
+    newBtn.onclick = (e) => e.preventDefault();
+    const box = document.querySelector<HTMLElement>('.ql-editor')!;
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    sync();
+    await settle();
+    box.innerHTML = '<p>刚发出去马上点新对话</p>';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    box.innerHTML = '<p><br></p>';
+    // User immediately clicks "New chat" before confirmation completes.
+    newBtn.click();
+    sync();
+    await settle();
+    expect(composerText(box)).toBe('');
+
+    // Now send a prompt with @mention chip prefix where rendered user-query omits the @mention token.
+    box.innerHTML = '<p>@GitHub MCP Server 请帮我审查这个仓库的草稿状态机实现细节</p>';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    box.innerHTML = '<p><br></p>';
+    window.dispatchEvent(new CustomEvent('dag-stream-send'));
+    const q = document.createElement('user-query');
+    q.innerHTML = '<span class="query-text-line">请帮我审查这个仓库的草稿状态机实现细节</span>';
+    document.body.append(q);
+    history.pushState(null, '', '/app/chip-thread');
+    sync();
+    await settle();
+    expect(store['dag:acct:a:unconfirmed-drafts']).toMatchObject([
+      { text: '刚发出去马上点新对话' },
+    ]);
+    q.remove();
+    history.pushState(null, '', '/app');
+    sync();
+    await settle();
+    expect(composerText(box)).toBe('');
+  });
+
+  it('quarantines an unconfirmed send after 6s timeout with a recovery notice and avoids storage.local.get(null) once indexed', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
+    const box = document.querySelector<HTMLElement>('.ql-editor')!;
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    sync();
+    await vi.advanceTimersByTimeAsync(10);
+    const firstSlot = sessionStorage.getItem('dag:draft-slot:dag:acct:a')!;
+    box.innerHTML = '<p>断网时发出的消息</p>';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(200);
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    box.innerHTML = '<p><br></p>';
+    await vi.advanceTimersByTimeAsync(6100);
+    expect(sessionStorage.getItem('dag:draft-slot:dag:acct:a')).not.toBe(firstSlot);
+    expect((store['dag:acct:a:draft:' + firstSlot] as Draft).text).toBe('');
+    expect(store['dag:acct:a:unconfirmed-drafts']).toMatchObject([{ text: '断网时发出的消息' }]);
+    expect(document.querySelector('dag-notice')).not.toBeNull();
+
+    // Verify steady-state storeDraft uses O(1) index instead of get(null).
+    const getSpy = vi.spyOn(chrome.storage.local, 'get');
+    await storeDraft('dag:acct:a:draft:new-indexed', {
+      text: 'steady',
+      at: Date.now() + 99999,
+      writer: 'w',
+    });
+    expect(getSpy.mock.calls.some((args) => args[0] === null)).toBe(false);
   });
 
   it('a selection change can neither overwrite a newer draft nor revive sent text', async () => {
@@ -445,5 +526,85 @@ describe('chat drafts', () => {
     );
     expect(remainingActive.length).toBe(24);
     expect(store['dag:acct:a:draft:new-current']).toBeDefined();
+  });
+
+  it('preserves a newly typed draft B in the same tab slot when prior send A times out unconfirmed', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
+    const box = document.querySelector<HTMLElement>('.ql-editor')!;
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    sync();
+    await vi.advanceTimersByTimeAsync(10);
+    const firstSlot = sessionStorage.getItem('dag:draft-slot:dag:acct:a')!;
+
+    box.innerHTML = '<p>消息 A</p>';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(200);
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    box.innerHTML = '<p><br></p>';
+
+    // User immediately types unsent draft B while A is still awaiting confirmation.
+    await vi.advanceTimersByTimeAsync(500);
+    box.innerHTML = '<p>紧接着输入的未发送草稿 B</p>';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(6100);
+
+    // Tab stays bound to firstSlot so reloading restores B, while A remains in recovery.
+    expect(sessionStorage.getItem('dag:draft-slot:dag:acct:a')).toBe(firstSlot);
+    expect(store['dag:acct:a:draft:' + firstSlot]).toMatchObject({
+      text: '紧接着输入的未发送草稿 B',
+    });
+    expect(store['dag:acct:a:unconfirmed-drafts']).toMatchObject([{ text: '消息 A' }]);
+
+    controller.abort();
+    controller = new AbortController();
+    document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
+    const reloadedBox = document.querySelector<HTMLElement>('.ql-editor')!;
+    const syncReloaded = watchDrafts(() => 'dag:acct:a', controller.signal);
+    syncReloaded();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(composerText(reloadedBox)).toBe('紧接着输入的未发送草稿 B');
+  });
+
+  it('deduplicates paired Enter keydown and form submit triggers without throwing TypeError and commits promote atomically', async () => {
+    document.body.innerHTML = '<form><div class="input-area"><textarea></textarea></div></form>';
+    const form = document.querySelector('form')!;
+    const box = document.querySelector('textarea')!;
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    sync();
+    await settle();
+
+    box.value = '双重触发测试';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect(() => sync()).not.toThrow();
+
+    // User types follow-up draft before new thread route arrives; promote writes both keys in one set() call.
+    box.value = '路由建立前的后续草稿';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    const setSpy = vi.spyOn(chrome.storage.local, 'set');
+    const q = document.createElement('user-query');
+    q.textContent = '双重触发测试';
+    document.body.append(q);
+    history.pushState(null, '', '/app/promoted-thread');
+    sync();
+    await settle();
+
+    expect(
+      setSpy.mock.calls.some(([arg]) => {
+        const keys = Object.keys(arg as object);
+        return (
+          keys.includes('dag:acct:a:draft:promoted-thread') &&
+          keys.some((k) => k.startsWith('dag:acct:a:draft:new-'))
+        );
+      }),
+    ).toBe(true);
+    expect(store['dag:acct:a:draft:promoted-thread']).toMatchObject({
+      text: '路由建立前的后续草稿',
+    });
   });
 });

@@ -7,16 +7,62 @@ import {
   chatPage,
   currentId,
   editor,
+  newSelector,
   questionSelector,
   sendSelector,
   composerText,
   questionText,
 } from './gemini';
 import { notice } from './ui';
+
 const DEBOUNCE_MS = 160;
 const MAX_WAIT_MS = 1500;
+const SEND_CONFIRM_TIMEOUT_MS = 6000;
 const SLOT_PREFIX = 'dag:draft-slot:';
+const STREAM_SEND_EVENT = 'dag-stream-send';
+
 const norm = (t: string) => t.replace(/\s+/g, ' ').trim();
+const stripLeadingMentions = (t: string) =>
+  norm(t.replace(/^(?:@[\w.-]+(?:\s+[\w.-]+){0,3}\s+)+/, ''));
+
+function promptMatchesRenderedTurn(
+  draftText: string,
+  renderedText: string,
+  streamStarted: boolean,
+) {
+  const expected = norm(draftText);
+  const actual = norm(renderedText);
+  if (!expected) return false;
+  if (actual === expected) return true;
+  if (!actual) return streamStarted;
+  // Tolerate @mention chip extraction or attachment headers stripping leading tokens.
+  const stripped = stripLeadingMentions(draftText);
+  if (stripped.length >= 12 && actual === stripped) return true;
+  if (
+    expected.length >= 24 &&
+    actual.length >= 16 &&
+    (expected.endsWith(actual) || actual.endsWith(expected))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+interface PendingSubmission {
+  id: string;
+  key: string;
+  account: string;
+  isNew: boolean;
+  before: Set<Element>;
+  draft: Draft;
+  shown: boolean;
+  quarantined: boolean;
+  streamStarted: boolean;
+  destination?: string;
+  knownChats: Set<string | null>;
+  timeoutId: number;
+}
+
 export function watchDrafts(account: () => string | null, signal: AbortSignal) {
   const writer = crypto.randomUUID();
   let previousTime = 0;
@@ -24,6 +70,7 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     previousTime = Math.max(performance.timeOrigin + performance.now(), previousTime + 0.001);
     return previousTime;
   }
+
   let promotion: { key: string; done: Promise<unknown> } | undefined;
   let selectionOnly = false;
   let compositionStart: string | undefined;
@@ -42,22 +89,23 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     composing = false,
     pointerFocusing = false,
     pendingSelection: [number, number] | undefined;
-  let sending:
-    | {
-        key: string;
-        account: string;
-        isNew: boolean;
-        before: Set<Element>;
-        draft: Draft;
-        shown: boolean;
-        destination?: string;
-        knownChats: Set<string | null>;
-      }
-    | undefined;
+
+  const submissions = new Map<string, PendingSubmission>();
+
   const scope = () => {
     const a = account();
     return a && chatPage() ? a + ':draft:' + (currentId() || 'new') : '';
   };
+
+  function rememberSlotHint(accountKey: string, slot: string | undefined) {
+    if (!slot) return;
+    try {
+      sessionStorage.setItem(SLOT_PREFIX + accountKey, slot);
+    } catch {
+      /* The background still owns the tab slot. */
+    }
+  }
+
   function slotHint(k: string) {
     try {
       if (!k.endsWith(':draft:new')) return undefined;
@@ -71,9 +119,11 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
       return undefined;
     }
   }
+
   function write(k: string, d: Draft, expected?: Draft) {
     return request('draft', { key: k, hint: slotHint(k), value: d, expected });
   }
+
   async function read(k: string) {
     if (promotion?.key === k) await promotion.done;
     const { draft, slot } = await request<{ draft?: Draft; slot?: string }>('draft', {
@@ -81,20 +131,17 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
       key: k,
       hint: slotHint(k),
     });
-    if (!slot) return draft;
-    try {
-      sessionStorage.setItem(SLOT_PREFIX + k.split(':draft:')[0], slot);
-    } catch {
-      /* The background still owns the tab slot. */
-    }
+    rememberSlotHint(k.split(':draft:')[0], slot);
     return draft;
   }
+
   function clearTimers() {
     clearTimeout(timer);
     timer = 0;
     clearTimeout(maxTimer);
     maxTimer = 0;
   }
+
   function flush(keepActive = false) {
     clearTimers();
     if (!keepActive) active = false;
@@ -105,18 +152,65 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
       );
     }
   }
+
+  function hasActiveSubmissionForKey(targetKey: string, draft?: Draft) {
+    for (const sub of submissions.values()) {
+      if (sub.key !== targetKey) continue;
+      if (!draft || (sub.draft.at === draft.at && sub.draft.writer === draft.writer)) return true;
+    }
+    return false;
+  }
+
+  function removeSubmission(sub: PendingSubmission) {
+    clearTimeout(sub.timeoutId);
+    submissions.delete(sub.id);
+  }
+
+  function quarantineSubmission(sub: PendingSubmission, announceIfUnconfirmed = false) {
+    if (sub.quarantined) return;
+    sub.quarantined = true;
+    if (key === sub.key && dirty) {
+      flush(true);
+    }
+    if (key === sub.key && last?.at === sub.draft.at && last.writer === sub.draft.writer) {
+      last = undefined;
+    }
+    if (sub.isNew) {
+      const done = request<{ slot?: string } | undefined>('draft', {
+        op: 'quarantine',
+        key: sub.key,
+        hint: slotHint(sub.key),
+        expected: sub.draft,
+        value: { text: '', at: now(), writer },
+      })
+        .then((res) => {
+          rememberSlotHint(sub.account, res?.slot);
+        })
+        .catch(() => {
+          void write(sub.key, { text: '', at: now(), writer }, sub.draft).catch(() => {});
+        });
+      promotion = { key: sub.key, done };
+      void done.finally(() => {
+        if (promotion?.done === done) promotion = undefined;
+      });
+    } else if (!sub.shown) {
+      void write(sub.key, { text: '', at: now(), writer }, sub.draft).catch(() => {});
+    }
+    if (announceIfUnconfirmed && !sub.shown) {
+      notice(
+        uiText(
+          'Send not confirmed — saved in “Recover unconfirmed messages”',
+          '发送未确认，副本已保存在「找回待确认的消息」',
+        ),
+      );
+    }
+  }
+
   function mark() {
     if (!bound || !key || key !== scope() || restore) return;
     const value = composerText(bound);
     if (last?.text === value) return;
-    if (
-      !value &&
-      sending?.key === key &&
-      last &&
-      last.at === sending.draft.at &&
-      last.writer === sending.draft.writer
-    )
-      return;
+    if (!value && last && hasActiveSubmissionForKey(key, last)) return;
     selectionOnly = false;
     edited = true;
     needsRestore = false;
@@ -138,6 +232,7 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     }
     timer = window.setTimeout(() => flush(false), DEBOUNCE_MS);
   }
+
   function attempt() {
     sync();
     const target = bound ?? editor();
@@ -146,18 +241,37 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     const value = composerText(target);
     if (!norm(value)) return;
     flush();
-    if (!last || last.text !== value) {
+    for (const existing of submissions.values()) {
+      if (existing.key === key && !existing.quarantined && existing.draft.text === value) {
+        // Deduplicate paired send events (e.g. Enter keydown followed by form submit or button click).
+        return;
+      }
+    }
+    let snapshot: Draft | undefined = last;
+    if (!snapshot || snapshot.text !== value) {
       const selection = readSelection(target);
-      last = selection
+      snapshot = selection
         ? { text: value, at: now(), writer, selection }
         : { text: value, at: now(), writer };
-      void write(key, last);
+      last = snapshot;
+      void write(key, snapshot);
     }
-    sending = {
+    for (const existing of [...submissions.values()]) {
+      if (existing.key === key) {
+        quarantineSubmission(existing, false);
+        removeSubmission(existing);
+      }
+    }
+    last = snapshot;
+    const id = crypto.randomUUID();
+    const sub: PendingSubmission = {
+      id,
       key,
       account: key.split(':draft:')[0],
       isNew: key.endsWith(':draft:new'),
       shown: false,
+      quarantined: false,
+      streamStarted: false,
       knownChats: new Set<string | null>(
         key.endsWith(':draft:new')
           ? Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href]'), (a) =>
@@ -166,18 +280,28 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
           : [],
       ),
       before: new Set(document.querySelectorAll(questionSelector)),
-      draft: last,
+      draft: snapshot,
+      timeoutId: window.setTimeout(() => {
+        const activeSub = submissions.get(id);
+        if (!activeSub) return;
+        quarantineSubmission(activeSub, !activeSub.shown);
+        removeSubmission(activeSub);
+      }, SEND_CONFIRM_TIMEOUT_MS),
     };
-    void request('draft', { op: 'remember', key, expected: last }).catch(() =>
+    submissions.set(id, sub);
+    void request('draft', { op: 'remember', key, expected: snapshot }).catch(() =>
       notice(uiText('Could not save the message awaiting confirmation', '待确认的消息暂未保存')),
     );
   }
-  function confirm() {
-    if (!sending) return;
-    const pending = sending,
-      k = scope();
-    if (!k || (!pending.isNew && pending.key !== k) || k.split(':draft:')[0] !== pending.account) {
-      sending = undefined;
+
+  function confirmSubmission(pending: PendingSubmission) {
+    const k = scope();
+    if (!k || k.split(':draft:')[0] !== pending.account) {
+      quarantineSubmission(pending, false);
+      removeSubmission(pending);
+      return;
+    }
+    if (!pending.isNew && pending.key !== k) {
       return;
     }
     const destination = currentId();
@@ -186,7 +310,10 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
         (pending.destination && pending.destination !== destination) ||
         pending.knownChats.has(destination)
       ) {
-        sending = undefined;
+        // User navigated into an already-known conversation instead of the new thread.
+        // Quarantine the new-chat slot so future new chats start clean while keeping recovery intact.
+        quarantineSubmission(pending, false);
+        removeSubmission(pending);
         return;
       }
       pending.destination = destination;
@@ -195,13 +322,26 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
       const questions = [...document.querySelectorAll<HTMLElement>(questionSelector)].filter(
         (e) => !e.parentElement?.closest(questionSelector),
       );
+      const editorCleared = composerText(editor()) !== pending.draft.text;
       const added = questions.some(
-        (e) => !pending.before.has(e) && norm(questionText(e)) === norm(pending.draft.text),
+        (e) =>
+          !pending.before.has(e) &&
+          promptMatchesRenderedTurn(
+            pending.draft.text,
+            questionText(e),
+            pending.streamStarted && editorCleared && (!pending.isNew || Boolean(destination)),
+          ),
       );
+      const streamConfirmedNewChat =
+        pending.isNew &&
+        Boolean(destination) &&
+        pending.streamStarted &&
+        editorCleared &&
+        questions.some((e) => !pending.before.has(e));
       if (
-        !added ||
+        (!added && !streamConfirmedNewChat) ||
         (pending.isNew && questions.length !== 1) ||
-        (!pending.shown && composerText(editor()) === pending.draft.text)
+        (!pending.shown && !editorCleared)
       )
         return;
     }
@@ -222,10 +362,11 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
       );
     }
     if (pending.isNew && !destination) return;
-    sending = undefined;
-    if (pending.isNew) {
+    removeSubmission(pending);
+    if (pending.isNew && !pending.quarantined) {
+      pending.quarantined = true;
       flush();
-      const done = request('draft', {
+      const done = request<{ slot?: string } | undefined>('draft', {
         op: 'promote',
         key: pending.key,
         hint: slotHint(pending.key),
@@ -235,7 +376,8 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
       });
       promotion = { key: k, done };
       void done
-        .then(() => {
+        .then((res) => {
+          rememberSlotHint(pending.account, res?.slot);
           if (!signal.aborted && !edited && key === k && bound && !composerText(bound)) {
             needsRestore = true;
             sync();
@@ -247,6 +389,13 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
         });
     }
   }
+
+  function confirmAll() {
+    for (const sub of [...submissions.values()]) {
+      confirmSubmission(sub);
+    }
+  }
+
   function beginRestore(target: HTMLElement, targetKey: string) {
     needsRestore = false;
     restoring = true;
@@ -265,7 +414,7 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
           edited ||
           composing ||
           composerText(target) ||
-          sending?.key === key
+          hasActiveSubmissionForKey(key)
         )
           return;
         restore = true;
@@ -304,8 +453,9 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
         if (token === restoreToken) restoring = false;
       });
   }
+
   function sync() {
-    confirm();
+    confirmAll();
     const next = editor(),
       nextKey = scope();
     if (next !== bound || key !== nextKey) {
@@ -328,11 +478,24 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
       !edited &&
       !composing &&
       !composerText(bound) &&
-      sending?.key !== key
+      !hasActiveSubmissionForKey(key)
     ) {
       beginRestore(bound, key);
     }
   }
+
+  window.addEventListener(
+    STREAM_SEND_EVENT,
+    () => {
+      const latest = [...submissions.values()].at(-1);
+      if (latest) {
+        latest.streamStarted = true;
+        confirmSubmission(latest);
+      }
+    },
+    { signal },
+  );
+
   document.addEventListener(
     'compositionstart',
     (e) => {
@@ -430,18 +593,29 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     { capture: true, signal },
   );
   window.addEventListener(
-    'popstate',
-    () => {
-      sending = undefined;
-    },
-    { signal },
-  );
-  window.addEventListener(
     'click',
     (e) => {
       if (!(e.target instanceof Element)) return;
-      if (e.target.closest(sendSelector)) attempt();
-      else if (e.target.closest('a[href]')) sending = undefined;
+      if (e.target.closest(sendSelector)) {
+        attempt();
+        return;
+      }
+      if (e.target.closest(newSelector) || e.target.closest('a[href]')) {
+        // Navigating away or clicking "New chat" while a new-chat send is in flight
+        // immediately quarantines and rotates its slot so the next new chat opens clean.
+        for (const sub of [...submissions.values()]) {
+          if (sub.isNew) {
+            quarantineSubmission(sub, false);
+            if (e.target.closest(newSelector)) {
+              removeSubmission(sub);
+              if (key === sub.key) {
+                needsRestore = false;
+                restoreToken++;
+              }
+            }
+          }
+        }
+      }
     },
     { capture: true, signal },
   );
@@ -460,6 +634,10 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     { signal },
   );
   window.addEventListener('pagehide', () => flush(), { signal });
-  signal.addEventListener('abort', () => flush());
+  signal.addEventListener('abort', () => {
+    for (const sub of submissions.values()) clearTimeout(sub.timeoutId);
+    submissions.clear();
+    flush();
+  });
   return sync;
 }
