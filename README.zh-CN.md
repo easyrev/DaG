@@ -63,7 +63,7 @@ bun run build:dag
 
 ## 隐私与架构设计
 
-- **100% 本机存储**：文件夹、草稿、模型偏好与时间戳仅保存在浏览器本地 `chrome.storage` 中，无任何云端同步、遥测上报或第三方请求。
+- **100% 本机存储**：文件夹、草稿、模型偏好与时间戳完全保存在本机——权威数据存储于扩展本地 `chrome.storage`，同时在 `gemini.google.com` 同源 `localStorage` 维护一份本地文件夹防丢镜像以支持重装恢复；无任何云端同步、遥测上报或第三方请求。
 - **最小权限边界**：主机权限严格收敛于 `https://gemini.google.com/*`（详见 [`manifest.dag.json`](manifest.dag.json)）；系统通知为按需申请的可选权限。
 - **Shadow DOM 样式隔离**：侧栏、目录、对话框与用量悬浮窗均挂载于独立 Shadow Root（`adoptedStyleSheets`），不污染宿主页面 DOM 与样式。
 
@@ -79,6 +79,10 @@ bun run build:dag
 | `bun run release:package` | 校验 `dist_dag` 与当前提交干净构建逐文件一致并打包输出 SHA-256 |
 
 发布前运行 `bun run release:package` 会在临时沙盒中检出当前 `HEAD` 重新干净构建，并与本地 `dist_dag` 逐文件比对无误后输出 `.build/releases/` 发布包及 SHA-256 摘要。
+
+## 致谢
+
+DaG 早期曾受 [Voyager](https://github.com/voyager-crew/voyager) 启发并由其复刻起步，现已演进为面向 Gemini Web 的独立洁净室架构实现。
 
 ## 开源协议
 

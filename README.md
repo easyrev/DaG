@@ -63,7 +63,7 @@ Load the generated `dist_dag` directory as an unpacked extension in `chrome://ex
 
 ## Privacy & Architecture
 
-- **100% On-Device State**: Folders, drafts, model preferences, and timestamps are stored exclusively in Chrome's local/session extension storage. No telemetry, cloud sync, or external network endpoints exist.
+- **100% On-Device State**: Folders, drafts, model preferences, and timestamps stay strictly on your machine—authoritative state lives in Chrome's local/session extension storage (`chrome.storage`), with a same-origin `localStorage` mirror on `gemini.google.com` solely for folder crash/reinstall recovery. No telemetry, cloud sync, or external network endpoints exist.
 - **Minimal Permissions**: Host access is scoped strictly to `https://gemini.google.com/*` (see [`manifest.dag.json`](manifest.dag.json)); system notifications are an optional permission requested only when toggled on.
 - **Shadow-DOM Isolation**: Every injected sidebar, outline, dialog, and quota widget renders inside an isolated Shadow root with `adoptedStyleSheets`.
 
@@ -76,9 +76,13 @@ Load the generated `dist_dag` directory as an unpacked extension in `chrome://ex
 | `bun run typecheck` | Run strict TypeScript type checking (`tsc --noEmit`) |
 | `bun run lint:check` | Lint source and test files with `oxlint` |
 | `bun run format:check` | Verify code formatting with `oxfmt` |
-| `bun run release:package` | Verify deterministic build parity against `HEAD` and emit a signed-digest ZIP |
+| `bun run release:package` | Verify deterministic build parity against `HEAD` and emit a ZIP with its SHA-256 checksum |
 
 `bun run release:package` packages `dist_dag` into `.build/releases/` only after diffing every archived file against a clean build of the current Git commit and printing the SHA-256 checksum.
+
+## Acknowledgments
+
+DaG began as an early fork inspired by [Voyager](https://github.com/voyager-crew/voyager) and has since evolved into an independent, clean-room local-first architecture built specifically for Gemini Web.
 
 ## License
 
