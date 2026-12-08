@@ -1,37 +1,89 @@
-<h1 align="center">
-  <img src="assets/brand/dag-wordmark.svg" alt="DaG" width="300" />
-</h1>
+<p align="center">
+  <img src="assets/brand/dag-wordmark.svg" alt="DaG" width="280" />
+</p>
 
-[English](README.md) | 简体中文
+<p align="center">
+  <strong>面向 Gemini Web 的本地优先阅读排版、文件夹工作区、防丢草稿与无损导出扩展。</strong>
+</p>
 
-DaG 是桌面 Chrome 上的 Gemini 阅读和对话整理工具。左侧的「文件夹」与 Gemini 的 Notebooks、All 并列，可独立收起。右侧的短线标出每次提问和当前阅读位置。点 Chrome 工具栏中的 DaG 可调整正文宽度、字号、最大标题和行距。
+<p align="center">
+  <a href="README.md">English</a> · 简体中文
+</p>
 
-在工具栏面板右上角语言菜单中可选择 **Auto**、**English** 或 **简体中文**。默认 **Auto** 跟随 Chrome，其他语言使用英文。
+DaG 是一款专为桌面端 `gemini.google.com` 打造的轻量级 Chrome Manifest V3 扩展。它将多级文件夹管理、长对话目录跳转、实时排版微调与多格式导出原生融入 Gemini 界面——纯本机存储、无外部服务器、全部注入 UI 均通过 Shadow DOM 隔离。
 
-## 安装
+## 核心功能
 
-需要桌面版 Chrome 135 或更新版本，并安装 [Bun](https://bun.sh/)。在本目录运行 `bun install --frozen-lockfile` 和 `bun run build:dag`，然后在 Chrome 扩展管理页开启开发者模式，加载 `dist_dag`。DaG 的公钥沿用旧版本。在同一 Chrome 配置里更新时保留原扩展记录，避免卸载清空本地存储。
+### 阅读排版与长文导航
+- **实时排版控制**：在工具栏弹窗一键切换**紧凑**、**标准**（`830px`）与**宽屏**预设，或展开**微调**实时拖动正文宽度、字号、行高与标题缩放比例。
+- **右侧提问目录**：右侧短线标出每一轮提问与当前阅读进度；支持悬停预览、点击跳转以及键盘聚焦后用 `↑` / `↓` 与 `Enter` 快速定位。
+- **公式复制与 Mermaid 图表**：点击已渲染的数学公式即可复制 `$...$` / `$$...$$` LaTeX 源码；自动将代码块中的 `mermaid` 渲染为矢量图表，并支持一键切换查看源码。
 
-更新本地构建后，在 `chrome://extensions` 找到 DaG，点一次重新加载。DaG 会重新接入已打开且有网站访问权限的 Gemini 标签页，可以留在原对话继续输入。工具栏面板顶部显示当前版本。拖动排版滑块时，已打开页面上的正文会同步变化。
+### 文件夹工作区
+- **原生级侧栏归档**：在 Gemini 侧栏 `All` 上方提供独立可折叠的多级文件夹；支持同级拖拽排序，已归档会话自动在 `All` 列表中隐藏降噪。
+- **高效整理流**：支持在任意文件夹内直接发起新对话（发送首条消息后自动完成归档）、将侧栏会话拖入文件夹、悬停查看被截断的完整长标题，以及复用 Gemini 原生删除流程批量清理会话。
 
-已有 DaG 文件夹会从当前扩展和相应帐号的旧存储读取。使用另一份 Voyager 扩展时，从 Voyager 导出 Gemini 文件夹 JSON，在 DaG 左侧「文件夹操作 → 导入文件夹」合并。归档只改变文件夹归属。删除文件夹会保留 Gemini 对话，批量删除对话则会操作 Gemini 自己的删除菜单。
+### 防丢草稿与会话工具
+- **分帐号与多标签页草稿保护**：未发送草稿与光标位置按帐号和会话保存在本机；新对话发送时自动隔离并轮换标签页草稿槽位，同时在「文件夹操作 → 找回待确认的消息」中保留待确认副本，兼顾零串稿与零丢稿。
+- **常用模型记忆**：按帐号记住偏好的 Gemini 模型，打开新对话时自动切换，且绝不覆盖手动临时选择。
+- **时间戳、用量悬浮窗与完成提醒**：支持展示服务端轮次创建时间或本机记录的发送/完成时间；支持在后台静默刷新当前帐号的官方使用限额；支持后台回答完成时推送 Chrome 系统通知。
 
-## 使用
+### 多格式无损导出
+- **按需勾选导出**：自由勾选任意问答轮次，导出为 **Markdown**、**JSON**、**PDF**（调用浏览器打印排版）或**全长高清 PNG**；单选一条回答时可直接**复制为图片**。
+- **Canvas 与 Deep Research 提取**：一键将打开的 Canvas 文档复制为 Markdown，或导出干净版 / 附带引用来源版的 Deep Research 研究报告。
 
-- 点 Chrome 工具栏中的 DaG 可切换阅读预设（紧凑 / 标准 / 宽屏，标准正文宽度 830px）或展开微调滑块，也可按需开关额度悬浮窗、右侧提问目录、消息时间、公式点击复制、Mermaid 图表渲染与完成提醒。
-- 在文件夹的更多菜单中添加已有对话，或选择「在这里开新对话」，发送第一条消息后完成归档。悬停被截断的长标题可在侧栏右侧查看完整标题。
-- 在工具栏记住 Gemini 当前选中的模型，以后在同一帐号打开新对话时尝试选用。手动选择优先。
-- 草稿按帐号和会话保存在本机。开启「显示消息时间」后，历史提问显示 Gemini 加载记录时提供的轮次创建时间。网页提供的消息时间、本机观察到的发送和回答完成时间也可以显示，悬停可查看来源。
-- 悬停右侧短线可预览问题，点击可跳转。键盘聚焦短线后可用上下键浏览，按 Enter 跳转。从工具栏的「导出内容」选择要导出的消息。
-- 在导出面板勾选消息，可导出 Markdown、JSON、PDF 或 PNG 长图。PDF 使用 Chrome 打印面板。只勾选一条 Gemini 回答时，面板会显示「复制为图片」。
-- 打开 Canvas 文档后可复制 Markdown。打开 Deep Research 面板后可选干净版或附来源版。无法由 Pele 渲染的 Mermaid 保留源码。
-- 点击额度悬浮窗中的「刷新用量」，DaG 会在后台标签打开当前帐号的 Gemini 官方限额页，将读数和读取时间显示在原对话中，然后关闭临时标签。也可以点「查看官方用量」直接打开页面。回答结束时沿用最近一次读数。
-- 完成提醒由 Chrome 发送，可在工具栏开启。
+## 安装与升级
 
-## 开发
+需要桌面版 **Chrome 135+**（或同内核 Chromium 浏览器）。工具栏弹窗右上角可切换 **Auto**（跟随浏览器）、**English** 或 **简体中文**。
 
-`bun run dev:dag` 监听源码并重新构建 `dist_dag`，要在 Chrome 中使用新构建，仍需在扩展管理页重新加载 DaG。`bun run test` 使用一个测试进程。`bun run typecheck` 和 `bun run lint:check` 检查 TypeScript 与代码规范。扩展权限和匹配域名见 [manifest.dag.json](manifest.dag.json)。
+### 方式一：从 Releases 安装（推荐）
+1. 前往 [Releases](https://github.com/easyrev/DaG/releases) 下载最新的 `DaG-*-chrome.zip` 并解压到本地固定目录。
+2. 打开 `chrome://extensions`，开启右上角**开发者模式**，点击**加载已解压的扩展程序**并选择解压目录。
+3. 后续升级时，直接将新版文件覆盖解压到同一目录，在 `chrome://extensions` 中点击一次**重新加载**即可保留全部本地数据。
 
-发布前先在 Chrome 验证本地 `dist_dag`，提交对应源码，再运行 `bun run release:package`。命令直接打包这份目录，并将 ZIP 内容与当前提交的干净构建逐文件比对。为验证过的提交打标签，上传 `.build/releases/` 下的 ZIP，再核对 GitHub 附件的 SHA-256 与命令输出一致。
+### 方式二：从源码构建
+需预先安装 [Bun](https://bun.sh/)。
 
-DaG 按 [GPL-3.0](LICENSE) 分发。改编代码和依赖的来源见[第三方声明](THIRD_PARTY_NOTICES.md)。
+```sh
+git clone https://github.com/easyrev/DaG.git
+cd DaG
+bun install --frozen-lockfile
+bun run build:dag
+```
+
+构建完成后，在 `chrome://extensions` 中加载生成的 `dist_dag` 目录即可。
+
+<details>
+<summary><strong>数据备份与旧数据导入</strong></summary>
+
+- 可随时通过侧栏「文件夹操作 → 导出 / 导入文件夹备份」保存或合并 JSON 备份文件。
+- DaG 默认导出 `dag.folders.v1` 格式，并向下兼容旧版 Gemini 文件夹备份 JSON。合并时以当前已有归属优先；在 DaG 中移除文件夹仅解除归档关系，不会删除 Gemini 中的原始对话。
+
+</details>
+
+## 隐私与架构设计
+
+- **100% 本机存储**：文件夹、草稿、模型偏好与时间戳完全保存在本机——权威数据存储于扩展本地 `chrome.storage`，同时在 `gemini.google.com` 同源 `localStorage` 维护一份本地文件夹防丢镜像以支持重装恢复；无任何云端同步、遥测上报或第三方请求。
+- **最小权限边界**：主机权限严格收敛于 `https://gemini.google.com/*`（详见 [`manifest.dag.json`](manifest.dag.json)）；系统通知为按需申请的可选权限。
+- **Shadow DOM 样式隔离**：侧栏、目录、对话框与用量悬浮窗均挂载于独立 Shadow Root（`adoptedStyleSheets`），不污染宿主页面 DOM 与样式。
+
+## 开发与可复现发布
+
+| 命令 | 说明 |
+| :--- | :--- |
+| `bun run dev:dag` | 监听源码变更并增量构建 `dist_dag` |
+| `bun run test` | 运行 Vitest 单元测试与交互工作流集成测试 |
+| `bun run typecheck` | 运行严格 TypeScript 类型检查（`tsc --noEmit`） |
+| `bun run lint:check` | 使用 `oxlint` 检查代码规范 |
+| `bun run format:check` | 使用 `oxfmt` 校验代码格式 |
+| `bun run release:package` | 校验 `dist_dag` 与当前提交干净构建逐文件一致并打包输出 SHA-256 |
+
+发布前运行 `bun run release:package` 会在临时沙盒中检出当前 `HEAD` 重新干净构建，并与本地 `dist_dag` 逐文件比对无误后输出 `.build/releases/` 发布包及 SHA-256 摘要。
+
+## 致谢
+
+DaG 早期曾受 [Voyager](https://github.com/voyager-crew/voyager) 启发并由其复刻起步，现已演进为面向 Gemini Web 的独立洁净室架构实现。
+
+## 开源协议
+
+本项目基于 [GNU General Public License v3.0](LICENSE) 分发；打包产物中的运行时第三方依赖许可证声明在构建时自动生成于 `dist_dag/third-party-licenses.md`。
