@@ -1,45 +1,102 @@
-export function hashString(input: string): string {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) h = Math.imul(h ^ input.charCodeAt(i), 16777619);
-  return (h >>> 0).toString(36);
+// Account identity & storage namespace resolution for Gemini Web sessions.
+
+const FNV32_OFFSET = 0x811c9dc5;
+const FNV32_PRIME = 0x01000193;
+
+const EMAIL_TOKEN_RE = /[\w.%+-]+@[\w.-]+\.[a-z]{2,}/i;
+const ROUTE_USER_RE = /^\/u\/(\d+)(?:\/|$)/;
+
+const CHROME_BADGE_SELECTOR =
+  'header [data-email],account-switcher [data-email],a[href*="accounts.google.com"][aria-label*="@"],header button[aria-label*="@"],header [role="button"][aria-label*="@"],account-switcher button[aria-label*="@"]';
+
+const FALLBACK_BADGE_SELECTOR =
+  '[data-email],button[aria-label*="@"],[role="button"][aria-label*="@"]';
+
+const THREAD_CONTENT_GUARD =
+  'user-query,model-response,main article,message-content,.markdown,conversations-list,.conversation-container,deep-research-immersive-panel';
+
+/**
+ * Deterministic 32-bit FNV-1a base-36 digest.
+ * Output format is part of the persisted `dag:acct:<digest>` local-storage contract.
+ */
+export function hashString(value: string): string {
+  let digest = FNV32_OFFSET;
+  for (let i = 0; i < value.length; i++) {
+    digest = Math.imul(digest ^ value.charCodeAt(i), FNV32_PRIME);
+  }
+  return (digest >>> 0).toString(36);
 }
-export function accountEmail(doc: Document): string | null {
-  for (const el of doc.querySelectorAll(
-    'a[href*="accounts.google.com"][aria-label*="@"],button[aria-label*="@"],[role="button"][aria-label*="@"],header [data-email],account-switcher [data-email]',
-  )) {
-    if (
-      el.closest(
-        'user-query,model-response,main article,message-content,.markdown,conversations-list,.conversation-container,deep-research-immersive-panel',
-      )
-    )
-      continue;
-    const email = (el.getAttribute('data-email') || el.getAttribute('aria-label') || '').match(
-      /[\w.%+-]+@[\w.-]+\.[a-z]{2,}/i,
-    )?.[0];
-    if (email) return email.toLowerCase();
+
+function extractBadgeEmail(candidates: Iterable<Element>): string | null {
+  for (const node of candidates) {
+    if (node.closest(THREAD_CONTENT_GUARD)) continue;
+    const raw = node.getAttribute('data-email') || node.getAttribute('aria-label') || '';
+    const hit = EMAIL_TOKEN_RE.exec(raw);
+    if (hit) return hit[0].toLowerCase();
   }
   return null;
 }
+
+/**
+ * Resolves the signed-in Google Account email from top-level chrome controls first,
+ * falling back to general interactive badges outside conversation turns.
+ */
+export function accountEmail(doc: Document): string | null {
+  return (
+    extractBadgeEmail(doc.querySelectorAll(CHROME_BADGE_SELECTOR)) ??
+    extractBadgeEmail(doc.querySelectorAll(FALLBACK_BADGE_SELECTOR))
+  );
+}
+
 export interface Profiles {
   emailAliases?: Record<string, string>;
   routeAliases?: Record<string, string>;
   profiles?: Record<string, { emailHash?: string }>;
 }
-export function scopes(path: string, email: string | null, map: Profiles, separate: boolean) {
-  const route = path.match(/^\/u\/(\d+)(?:\/|$)/)?.[1];
-  const hash = email && hashString(email);
-  const alias = route && map.routeAliases?.[route];
-  const known = alias && map.profiles?.[alias];
-  const account = hash
-    ? map.emailAliases?.[hash] ||
-      (known && (!known.emailHash || known.emailHash === hash) && alias) ||
-      'email:' + hash
-    : null;
-  const suffix = account ? ':acct:' + hashString(account) : '';
+
+function resolveProfileToken(
+  routeIndex: string | undefined,
+  emailDigest: string | null,
+  registry: Profiles,
+): string | null {
+  if (!emailDigest) return null;
+  const directAlias = registry.emailAliases?.[emailDigest];
+  if (directAlias) return directAlias;
+
+  if (routeIndex) {
+    const routeProfileId = registry.routeAliases?.[routeIndex];
+    const profileMeta = routeProfileId ? registry.profiles?.[routeProfileId] : undefined;
+    if (
+      routeProfileId &&
+      profileMeta &&
+      (!profileMeta.emailHash || profileMeta.emailHash === emailDigest)
+    ) {
+      return routeProfileId;
+    }
+  }
+  return 'email:' + emailDigest;
+}
+
+export function scopes(
+  pathname: string,
+  email: string | null,
+  registry: Profiles,
+  isolateFolders: boolean,
+) {
+  const routeIndex = ROUTE_USER_RE.exec(pathname)?.[1];
+  const emailDigest = email ? hashString(email) : null;
+  const profileToken = resolveProfileToken(routeIndex, emailDigest, registry);
+  const bucketSuffix = profileToken ? ':acct:' + hashString(profileToken) : '';
+
   return {
-    folder: separate ? (account ? 'dagFolderData' + suffix : null) : 'dagFolderData',
-    personal: account ? 'dag' + suffix : null,
-    route: route ? '/u/' + route : '',
+    folder: isolateFolders
+      ? profileToken
+        ? 'dagFolderData' + bucketSuffix
+        : null
+      : 'dagFolderData',
+    personal: profileToken ? 'dag' + bucketSuffix : null,
+    route: routeIndex ? '/u/' + routeIndex : '',
   };
 }
+
 export type Scope = ReturnType<typeof scopes>;
