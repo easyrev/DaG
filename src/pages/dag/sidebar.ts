@@ -56,8 +56,8 @@ export function createSidebar(
     if (!current(key))
       throw new Error(uiText('The account changed. Select again.', '帐号已切换，请重新选择'));
   };
-  let voyagerChecked = false;
-  function readVoyagerLocalFolders() {
+  let legacyChecked = false;
+  function readLegacyPageFolders() {
     const found: ReturnType<typeof emptyFolders>[] = [];
     const seenKeys = new Set<string>();
     try {
@@ -87,12 +87,12 @@ export function createSidebar(
     }
     return found;
   }
-  async function tryAutoImportVoyager(id: string) {
-    if (voyagerChecked || state.folders.length > 0) return;
-    voyagerChecked = true;
+  async function tryAutoImportLegacyFolders(id: string) {
+    if (legacyChecked || state.folders.length > 0) return;
+    legacyChecked = true;
     const stored = await chrome.storage.local.get('dagVoyagerFoldersImported');
     if (stored.dagVoyagerFoldersImported || !current(id)) return;
-    const sources = readVoyagerLocalFolders();
+    const sources = readLegacyPageFolders();
     if (!sources.length) return;
     for (const data of sources) {
       await mutate({ type: 'merge', payload: exchange(data) }, id);
@@ -101,8 +101,8 @@ export function createSidebar(
     if (state.folders.length)
       notice(
         uiText(
-          `Folders imported from Voyager: ${state.folders.length}`,
-          `已从 Voyager 导入 ${state.folders.length} 个文件夹`,
+          `Imported existing folders: ${state.folders.length}`,
+          `已导入本地旧文件夹 ${state.folders.length} 个`,
         ),
       );
   }
@@ -123,7 +123,7 @@ export function createSidebar(
         state = data;
         failure = '';
         render();
-        if (!state.folders.length) void tryAutoImportVoyager(id);
+        if (!state.folders.length) void tryAutoImportLegacyFolders(id);
       }
     } catch (e) {
       if (version === ticket && current(id)) {
@@ -419,15 +419,15 @@ export function createSidebar(
     input.accept = '.json,application/json';
     input.setAttribute(
       'aria-label',
-      uiText('Choose a DaG or Voyager folder JSON file', '选择 DaG 或 Voyager 文件夹 JSON'),
+      uiText('Choose a folder backup JSON file', '选择文件夹备份 JSON 文件'),
     );
     d.body.append(
       node(
         'div',
         'minor',
         uiText(
-          'Merge Gemini folders exported by DaG or Voyager. Existing folder assignments take priority.',
-          '合并 DaG 或 Voyager 导出的 Gemini 文件夹，已有归属优先。',
+          'Merge a Gemini folder backup JSON. Existing folder assignments take priority.',
+          '合并导出的 Gemini 文件夹备份 JSON，已有归属优先。',
         ),
       ),
       input,
@@ -448,17 +448,17 @@ export function createSidebar(
         { cls: 'primary' },
       ),
     );
-    const sources = readVoyagerLocalFolders();
+    const sources = readLegacyPageFolders();
     if (sources.length)
       d.body.append(
         button(
-          uiText('Import Voyager folders from this page', '导入本页的 Voyager 文件夹副本'),
+          uiText('Import legacy folders found on this page', '导入当前页面残留的旧文件夹副本'),
           async () => {
             for (const data of sources)
               await mutate({ type: 'merge', payload: exchange(data) }, id);
             await chrome.storage.local.set({ dagVoyagerFoldersImported: true });
             d.close();
-            notice(uiText('Voyager folders imported', '已导入 Voyager 文件夹'));
+            notice(uiText('Legacy folders imported', '已导入旧文件夹副本'));
           },
           { cls: 'secondary' },
         ),

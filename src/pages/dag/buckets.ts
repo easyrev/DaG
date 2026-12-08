@@ -44,21 +44,34 @@ export async function migrateAccountFolders() {
 export function resetMigrationStateForTest() {
   migratedAccountBuckets = false;
 }
+
+const SLOTS = ['primary', 'emergency', 'beforeUnload'] as const;
+
 export function bucketKeys(key: string) {
   if (!/^dagFolderData(?::acct:[a-z0-9]+)?$/.test(key))
     throw new Error(uiText('Invalid folder storage location', '无效的文件夹存储位置'));
   const namespace = 'dag-folders' + key.slice('dagFolderData'.length);
-  return [
-    key,
-    ...['primary', 'emergency', 'beforeUnload'].map((slot) => 'gvBackup_' + namespace + '_' + slot),
-  ];
+  return [key, ...SLOTS.map((slot) => 'dagBackup_' + namespace + '_' + slot)];
 }
+
+export function legacyBackupKeys(key: string) {
+  if (!/^dagFolderData(?::acct:[a-z0-9]+)?$/.test(key))
+    throw new Error(uiText('Invalid folder storage location', '无效的文件夹存储位置'));
+  const namespace = 'dag-folders' + key.slice('dagFolderData'.length);
+  return SLOTS.map((slot) => 'gvBackup_' + namespace + '_' + slot);
+}
+
+export function mirrorBucketKeys(key: string) {
+  return [...bucketKeys(key), ...legacyBackupKeys(key)];
+}
+
 export function recoverBucket(
   key: string,
   stored: Record<string, unknown>,
   mirror: Record<string, unknown>,
 ) {
   const keys = bucketKeys(key);
+  const recoverySlots = [...keys.slice(1), ...legacyBackupKeys(key)];
   let found = false;
   for (const bag of [stored, mirror]) {
     if (bag[key] == null) continue;
@@ -70,7 +83,7 @@ export function recoverBucket(
     }
   }
   const candidates: { time: number; data: FolderData }[] = [];
-  for (const slot of keys.slice(1))
+  for (const slot of recoverySlots)
     for (const bag of [stored, mirror]) {
       if (bag[slot] == null) continue;
       found = true;
@@ -94,13 +107,16 @@ export function recoverBucket(
     );
   return emptyFolders();
 }
+
 export type BucketRead = FolderData | { needsMirror: true };
+
 export async function transactBucket(
   key: string,
   mirror: Record<string, unknown> | undefined,
   change?: FolderChange,
 ): Promise<BucketRead> {
   const keys = bucketKeys(key),
+    allBackups = [...keys.slice(1), ...legacyBackupKeys(key)],
     local = chrome.storage.local,
     stored = await local.get(key);
   let current: FolderData,
@@ -108,11 +124,12 @@ export async function transactBucket(
   try {
     current = decodeFolders(stored[key]);
   } catch {
-    // Most reads need only the primary, even when a user has large backups.
     if (!mirror) return { needsMirror: true };
-    const backups = await local.get(keys.slice(1));
+    const backups = await local.get(allBackups);
     current = recoverBucket(key, { ...backups, ...stored }, mirror);
-    recovered = keys.some((k) => stored[k] != null || backups[k] != null || mirror[k] != null);
+    recovered = [key, ...allBackups].some(
+      (k) => stored[k] != null || backups[k] != null || mirror[k] != null,
+    );
   }
   const next = change ? applyFolderChange(current, change) : current;
   if (change || recovered) {

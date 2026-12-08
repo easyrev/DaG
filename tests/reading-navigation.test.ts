@@ -218,3 +218,23 @@ it('tracks the reading position and navigates the question marks by keyboard aft
   expect(root.querySelectorAll('.marker')).toHaveLength(1);
   expect(root.querySelector('.marker')?.getAttribute('aria-label')).toContain(next.textContent);
 });
+
+it('scans hNvQHb batchexecute frames without splitting non-matching lines or duplicating multi-hit lines', async () => {
+  const { readHistoryTimes } = await import('../src/pages/dag/history-data');
+  const payload = JSON.stringify([
+    null,
+    [
+      [
+        ['c_abcdef12', 'r_99887766'],
+        null,
+        [['mentioning hNvQHb inside prompt text should not double-emit']],
+        [1710000005, 500000000],
+      ],
+    ],
+  ]);
+  const frameLine = JSON.stringify([['wrb.fr', 'hNvQHb', payload]]);
+  const rawStream = ")]}'\r\n\r\n1048576\r\n" + '[["wrb.fr","MaZiqc","[]"]]\r\n200\r\n' + frameLine;
+  const seen: [string, string, number][] = [];
+  readHistoryTimes(rawStream, (cid, rid, ms) => seen.push([cid, rid, ms]));
+  expect(seen).toEqual([['abcdef12', '99887766', 1710000005500]]);
+});

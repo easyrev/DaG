@@ -12,14 +12,19 @@ export type FolderChange =
   | { type: 'place'; folder: string | null; ref: ConversationReference }
   | { type: 'merge'; payload: unknown };
 
-const format = 'gemini-voyager.folders.v1';
+export const FOLDER_EXPORT_FORMAT = 'dag.folders.v1';
+const ACCEPTED_IMPORT_FORMATS = new Set([FOLDER_EXPORT_FORMAT, 'gemini-voyager.folders.v1']);
+
 export const emptyFolders = (): FolderData => ({ folders: [], folderContents: {} });
+
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
+
 function ownId(value: unknown): value is string {
   return typeof value === 'string' && !!value && !(value in Object.prototype);
 }
+
 export function decodeFolders(input: unknown): FolderData {
   const data = typeof input === 'string' ? JSON.parse(input) : input;
   if (!record(data) || !Array.isArray(data.folders) || !record(data.folderContents))
@@ -46,24 +51,39 @@ export function decodeFolders(input: unknown): FolderData {
   }
   return { ...data, folders: data.folders, folderContents: buckets };
 }
+
 export function exchange(data: FolderData) {
-  return { format, version: '2.3.7', exportedAt: new Date().toISOString(), data };
+  return {
+    format: FOLDER_EXPORT_FORMAT,
+    version: '1.0.0',
+    exportedAt: new Date().toISOString(),
+    data,
+  };
 }
+
 export function importFolders(input: unknown): FolderData {
-  if (!record(input) || input.format !== format || (input.platform && input.platform !== 'gemini'))
+  if (
+    !record(input) ||
+    typeof input.format !== 'string' ||
+    !ACCEPTED_IMPORT_FORMATS.has(input.format) ||
+    (input.platform && input.platform !== 'gemini')
+  )
     throw new Error(uiText('Select a Gemini folder backup', '请选择 Gemini 文件夹备份'));
   if (input.version !== undefined) {
     const match =
       typeof input.version === 'string' && /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(input.version);
-    if (!match || (+match[1] === 0 && +match[2] < 7))
+    const minMinor = input.format === FOLDER_EXPORT_FORMAT ? 0 : 7;
+    if (!match || (+match[1] === 0 && +match[2] < minMinor))
       throw new Error(uiText('Unsupported folder format version', '不支持这个文件夹格式版本'));
   }
   const data = decodeFolders(input.data);
   return { ...data, folders: cutFolderCycles(data.folders) };
 }
+
 export function sameSortGroup(a: Folder, b: Folder) {
   return (a.parentId ?? null) === (b.parentId ?? null) && !!a.pinned === !!b.pinned;
 }
+
 function compareFolders(a: Folder, b: Folder) {
   return (
     Number(!!b.pinned) - Number(!!a.pinned) ||
@@ -71,6 +91,7 @@ function compareFolders(a: Folder, b: Folder) {
     a.name.localeCompare(b.name)
   );
 }
+
 export function applyFolderChange(
   previous: FolderData,
   change: FolderChange,
@@ -189,6 +210,7 @@ export function applyFolderChange(
   }
   return data;
 }
+
 export function folderTree(data: FolderData): { folder: Folder; depth: number }[] {
   const ids = new Set(data.folders.map((f) => f.id)),
     cycles = findCycleRoots(data.folders);

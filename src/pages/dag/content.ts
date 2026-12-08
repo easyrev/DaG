@@ -2,7 +2,7 @@ import { languageKey } from './language-setting';
 import { setLanguagePreference, uiLanguage, uiText } from './locale';
 import './width.css';
 import './site.css';
-import { accountEmail, scopes, type Profiles } from './account';
+import { accountEmail, scopes } from './account';
 import { directory } from './directory';
 import { draftRecovery } from './draft-recovery';
 import { watchDrafts } from './drafts';
@@ -23,8 +23,7 @@ for (const el of document.querySelectorAll('[data-dag-source-hidden]'))
   el.removeAttribute('data-dag-source-hidden');
 const lifetime = new AbortController(),
   signal = lifetime.signal;
-let map: Profiles = {},
-  prefsReady = false,
+let prefsReady = false,
   scheduled = 0,
   account: string | null = null;
 const flags: Record<FeatureKey, boolean> = { ...featureDefaults };
@@ -37,9 +36,9 @@ const stopReading = watchReading((s, v) => {
   };
   document.documentElement.style.setProperty(props[s][0], props[s][1]);
 });
-const getScope = () => scopes(location.pathname, account, map, false);
+const getScope = () => scopes(location.pathname, account, {}, false);
 // Destructive or delayed writes re-check the live account control before every operation.
-const liveScope = () => scopes(location.pathname, accountEmail(document), map, false);
+const liveScope = () => scopes(location.pathname, accountEmail(document), {}, false);
 const personal = () => liveScope().personal;
 const model = manageModel(personal, signal),
   usage = usagePanel(getScope, signal),
@@ -199,18 +198,13 @@ const changed = (c: Record<string, chrome.storage.StorageChange>, area: string) 
         settingsChanged.add(k);
         flags[k] = resolveFeatureFlag(k, c[k].newValue);
       }
-    if (c.gvAccountProfileMap) {
-      settingsChanged.add('map');
-      map = c.gvAccountProfileMap.newValue ?? {};
-    }
   }
   schedule();
 };
 chrome.storage.onChanged.addListener(changed);
-void chrome.storage.local.get([...featureKeys, 'gvAccountProfileMap', languageKey]).then((v) => {
+void chrome.storage.local.get([...featureKeys, languageKey]).then((v) => {
   if (signal.aborted) return;
   if (!settingsChanged.has(languageKey)) applyLanguage(v[languageKey]);
-  if (!settingsChanged.has('map')) map = v.gvAccountProfileMap ?? {};
   for (const k of featureKeys) if (!settingsChanged.has(k)) flags[k] = resolveFeatureFlag(k, v[k]);
   prefsReady = true;
   sync();
