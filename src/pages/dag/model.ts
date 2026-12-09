@@ -58,7 +58,7 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
     }
     if (
       e.target.closest(itemSel + ',' + modelSelector) ||
-      (e.type === 'input' && editor()?.contains(e.target))
+      (e.type === 'input' && !manual && editor()?.contains(e.target))
     ) {
       manual = true;
       generation++;

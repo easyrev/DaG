@@ -126,7 +126,7 @@ function sync() {
       usage.sync(flags.dagUsage);
     }
     recovery.sync();
-    draft();
+    draft.sync();
     model.sync();
     panelActions();
   }
@@ -175,7 +175,9 @@ const observer = new MutationObserver((records) => {
         added.remove();
 
     const el = record.target instanceof Element ? record.target : record.target.parentElement;
-    if (el?.closest('[data-dag-ui]')) continue;
+    if (el?.closest('[data-dag-ui],.cdk-describedby-message-container,.cdk-live-announcer-element'))
+      continue;
+    if (record.type !== 'attributes' && draft.canSkipMutation(record.target, record)) continue;
 
     const relevant =
       record.type !== 'childList' ||
@@ -243,6 +245,13 @@ function applyLanguage(value: unknown) {
 
 const settingsChanged = new Set<string>();
 const changed = (c: Record<string, chrome.storage.StorageChange>, area: string) => {
+  // Draft persistence (including new-chat slot bookkeeping) doesn't change the transcript.
+  if (
+    Object.keys(c).every((key) =>
+      /^dag:acct:[a-z0-9]+:(?:draft:|draft-owners$|new-draft-index$)/.test(key),
+    )
+  )
+    return;
   if (area === 'local') {
     if (c[languageKey]) {
       settingsChanged.add(languageKey);

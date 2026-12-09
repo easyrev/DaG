@@ -38,6 +38,11 @@
   }
 }
 
+/* Reset inherited task typography inside code blocks and timestamps without ancestor walks. */
+:where(pre, code, time) {
+  --dag-task-font: initial;
+}
+
 /* Task, Remy, and Thinking workflow traces scale harmoniously with reading typography. */
 :is(
   remy-processing-state,
@@ -58,8 +63,15 @@
 ),
 [data-chat-scrollport]
   article
-  :has(> section[data-test-id='user-query'], > section[data-test-id='model-response'])
-  > :not(section[data-test-id='user-query'], section[data-test-id='model-response'], [data-dag-ui]),
+  :is(section[data-test-id='user-query'], section[data-test-id='model-response'])
+  ~ :not(section[data-test-id='user-query'], section[data-test-id='model-response'], [data-dag-ui]),
+[data-chat-scrollport]
+  article
+  :is(div, section, details, aside):not(
+    section[data-test-id='user-query'],
+    section[data-test-id='model-response'],
+    [data-dag-ui]
+  ):has(~ section[data-test-id='user-query'], ~ section[data-test-id='model-response']),
 [data-chat-scrollport]
   article:not(:has(section[data-test-id='user-query'], section[data-test-id='model-response'])),
 section[data-test-id='model-response']
@@ -67,10 +79,21 @@ section[data-test-id='model-response']
   --dag-task-font: max(12px, calc(var(--dag-body, 16px) * 0.92));
   font-size: var(--dag-task-font) !important;
   line-height: var(--dag-line, 1.5) !important;
+}
 
-  :is(p, li, span, div, summary, button):not(:is(pre, code, time) *, time) {
-    font-size: var(--dag-task-font) !important;
-    line-height: var(--dag-line, 1.5) !important;
+/* The inherited property identifies task text even when Gemini streams in new steps. */
+@container style(--dag-task-font) {
+  /* Task text also occurs inside Markdown, which has its own important typography. */
+  @layer dag-task-text {
+    p,
+    li,
+    span,
+    div,
+    summary,
+    button {
+      font-size: var(--dag-task-font) !important;
+      line-height: var(--dag-line, 1.5) !important;
+    }
   }
 }
 

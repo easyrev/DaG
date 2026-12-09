@@ -34,9 +34,20 @@ export function textOf(e: HTMLElement) {
     .replace(/\u200b/g, '')
     .trimEnd();
 }
+function inlineLineText(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) return node.nodeValue ?? '';
+  if (node.nodeName === 'BR') return '\n';
+  let out = '';
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    if (child.nodeName === 'BR' && !child.nextSibling) continue;
+    out += inlineLineText(child);
+  }
+  return out;
+}
 export function composerText(el: HTMLElement | undefined): string {
   if (!el) return '';
   if (el instanceof HTMLTextAreaElement) return el.value;
+  if (!el.firstChild) return '';
   if (
     el.matches('.ql-editor') &&
     el.children.length &&
@@ -45,7 +56,7 @@ export function composerText(el: HTMLElement | undefined): string {
     return [...el.children]
       .map((line) => {
         if (line.childNodes.length === 1 && line.firstChild?.nodeName === 'BR') return '';
-        return (line as HTMLElement).innerText ?? line.textContent ?? '';
+        return inlineLineText(line);
       })
       .join('\n');
   }

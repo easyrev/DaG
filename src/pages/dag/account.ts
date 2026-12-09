@@ -27,12 +27,21 @@ export function hashString(value: string): string {
   return (digest >>> 0).toString(36);
 }
 
-function extractBadgeEmail(candidates: Iterable<Element>): string | null {
-  for (const node of candidates) {
-    if (node.closest(THREAD_CONTENT_GUARD)) continue;
-    const raw = node.getAttribute('data-email') || node.getAttribute('aria-label') || '';
-    const hit = EMAIL_TOKEN_RE.exec(raw);
-    if (hit) return hit[0].toLowerCase();
+function badgeEmail(node: Element): string | null {
+  if (node.closest(THREAD_CONTENT_GUARD)) return null;
+  const raw = node.getAttribute('data-email') || node.getAttribute('aria-label') || '';
+  return EMAIL_TOKEN_RE.exec(raw)?.[0].toLowerCase() ?? null;
+}
+
+function findBadgeEmail(doc: Document, selector: string): string | null {
+  const first = doc.querySelector(selector);
+  if (!first) return null;
+  const email = badgeEmail(first);
+  if (email) return email;
+  for (const node of doc.querySelectorAll(selector)) {
+    if (node === first) continue;
+    const candidate = badgeEmail(node);
+    if (candidate) return candidate;
   }
   return null;
 }
@@ -42,10 +51,7 @@ function extractBadgeEmail(candidates: Iterable<Element>): string | null {
  * falling back to general interactive badges outside conversation turns.
  */
 export function accountEmail(doc: Document): string | null {
-  return (
-    extractBadgeEmail(doc.querySelectorAll(CHROME_BADGE_SELECTOR)) ??
-    extractBadgeEmail(doc.querySelectorAll(FALLBACK_BADGE_SELECTOR))
-  );
+  return findBadgeEmail(doc, CHROME_BADGE_SELECTOR) ?? findBadgeEmail(doc, FALLBACK_BADGE_SELECTOR);
 }
 
 export interface Profiles {

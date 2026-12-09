@@ -175,7 +175,7 @@ describe('folder data and legacy compatibility', () => {
 
   it('keys scope by the account control, never an address in a reply, and fences a reused route', () => {
     document.body.innerHTML =
-      '<model-response><button aria-label="reply stranger@example.org"></button></model-response><a href="https://accounts.google.com/x" aria-label="Google account (One@example.org)"></a>';
+      '<model-response><a href="https://accounts.google.com/" aria-label="reply stranger@example.org"></a></model-response><a href="https://accounts.google.com/x" aria-label="Google account (One@example.org)"></a>';
     expect(accountEmail(document)).toBe('one@example.org');
     const mail = 'one@example.org',
       hash = hashString(mail),
@@ -288,7 +288,19 @@ describe('folder data and legacy compatibility', () => {
     expect(document.querySelector(grandchildSelector)?.className).toBe('react-reply-grandchild');
   });
 
-  it('matches Task/Remy/Thinking workflow containers in both Angular and React reading-width rules', () => {
+  it('matches Task/Remy/Thinking workflow containers in both Angular and React reading-width rules', async () => {
+    const modName = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ modName)) as {
+      readFileSync: (path: string, encoding: string) => string;
+    };
+    const css = fs.readFileSync('src/pages/dag/width.css', 'utf8');
+    const maxWidthSelectors = css
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .split('}')
+      .filter((block) => block.split('{')[1]?.includes('max-width: var(--dag-width, 830px)'))
+      .map((block) => block.split('{')[0]!.trim())
+      .filter(Boolean);
+
     document.body.innerHTML = `
       <main>
         <div class="conversation-container">
@@ -301,6 +313,7 @@ describe('folder data and legacy compatibility', () => {
       <div data-chat-scrollport="true">
         <article>
           <div data-testid="latest-turn-exchange">
+            <div class="react-leading-task">Leading step</div>
             <section data-test-id="user-query"><div>Prompt</div></section>
             <div class="react-task-sibling"><div class="react-task-step">Pushed four bug fixes</div></div>
             <section data-test-id="model-response">
@@ -310,16 +323,17 @@ describe('folder data and legacy compatibility', () => {
         </article>
       </div>
     `;
-    const reactSiblingSel =
-      "[data-chat-scrollport] article :has(> section[data-test-id='user-query'], > section[data-test-id='model-response']) > :not(section[data-test-id='user-query'], section[data-test-id='model-response'], [data-dag-ui])";
-    const depth4Sel =
-      "section[data-test-id='model-response'] :is(div, section, details):not([popover], [role='tooltip'], [role='menu'], [role='dialog'], :is(source-inline-chip, browse-web-chip, [popover], [role='tooltip'], [role='menu'], [role='dialog']) *)";
-    expect(document.querySelector(reactSiblingSel)?.className).toBe('react-task-sibling');
-    expect(
-      [...document.querySelectorAll(depth4Sel)].some((el) =>
-        el.classList.contains('depth-4-task-trace'),
-      ),
-    ).toBe(true);
+    const matchesMaxWidth = (selector: string) => {
+      const target = document.querySelector(selector)!;
+      return maxWidthSelectors.some((ruleSel) => target.matches(ruleSel));
+    };
+    expect(matchesMaxWidth('remy-processing-state')).toBe(true);
+    expect(matchesMaxWidth('thinking-panel')).toBe(true);
+    expect(matchesMaxWidth('.react-leading-task')).toBe(true);
+    expect(matchesMaxWidth('.react-task-sibling')).toBe(true);
+    expect(matchesMaxWidth('.react-task-step')).toBe(true);
+    expect(matchesMaxWidth('.depth-4-task-trace')).toBe(true);
+    expect(matchesMaxWidth('[data-testid="latest-turn-exchange"]')).toBe(false);
   });
 
   it('nests a folder inside another folder, auto-expands target, un-nests to root, and blocks cycles', () => {

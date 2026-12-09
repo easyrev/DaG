@@ -10,6 +10,7 @@ import {
   newSelector,
   questionSelector,
   sendSelector,
+  stopSelector,
   composerText,
   questionText,
 } from './gemini';
@@ -206,8 +207,8 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     }
   }
 
-  function mark() {
-    if (!bound || !key || key !== scope() || restore) return;
+  function mark(currentKey = scope()) {
+    if (!bound || !key || key !== currentKey || restore) return;
     const value = composerText(bound);
     if (last?.text === value) return;
     if (!value && last && hasActiveSubmissionForKey(key, last)) return;
@@ -454,10 +455,9 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
       });
   }
 
-  function sync() {
+  function sync(next = editor()) {
     confirmAll();
-    const next = editor(),
-      nextKey = scope();
+    const nextKey = scope();
     if (next !== bound || key !== nextKey) {
       flush();
       bound = next;
@@ -482,6 +482,7 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     ) {
       beginRestore(bound, key);
     }
+    return nextKey;
   }
 
   window.addEventListener(
@@ -529,11 +530,13 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
   document.addEventListener(
     'input',
     (e) => {
-      if (restore || !editor()?.contains(e.target as Node)) return;
-      sync();
+      if (restore) return;
+      const target = bound?.isConnected && bound.contains(e.target as Node) ? bound : editor();
+      if (!target?.contains(e.target as Node)) return;
+      const currentKey = sync(target);
       if (composing || (e instanceof InputEvent && e.isComposing)) return;
       if ((restoring || needsRestore) && !edited && !composerText(bound)) return;
-      mark();
+      mark(currentKey);
     },
     { capture: true, signal },
   );
@@ -562,11 +565,11 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
   document.addEventListener(
     'selectionchange',
     () => {
-      if (!bound || !key || restore || composing || !last?.text || key !== scope()) return;
+      if (!bound || !key || restore || composing || !last?.text) return;
       if (document.activeElement !== bound && !bound.contains(document.activeElement)) return;
       const selection = readSelection(bound);
       if (!selection || sameSelection(last.selection, selection)) return;
-      if (composerText(bound) !== last.text) return;
+      if (composerText(bound) !== last.text || key !== scope()) return;
       // A caret move can update metadata only on the text revision it belongs to.
       if (!dirty) selectionOnly = true;
       last = { ...last, selection };
@@ -639,5 +642,24 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     submissions.clear();
     flush();
   });
-  return sync;
+  return {
+    sync,
+    canSkipMutation(target: Node, record?: Pick<MutationRecord, 'addedNodes' | 'removedNodes'>) {
+      // Gemini can clear the editor after mounting the sent turn, without firing input.
+      if (submissions.size || needsRestore || !bound?.isConnected) return false;
+      if (bound.contains(target)) return true;
+      const el = target instanceof Element ? target : target.parentElement;
+      if (
+        (document.activeElement === bound || bound.contains(document.activeElement)) &&
+        el?.closest('.send-button-container,.mic-button-container,.input-buttons-wrapper-bottom')
+      ) {
+        for (const n of [...(record?.addedNodes ?? []), ...(record?.removedNodes ?? [])]) {
+          if (n instanceof Element && (n.matches(stopSelector) || n.querySelector(stopSelector)))
+            return false;
+        }
+        return true;
+      }
+      return false;
+    },
+  };
 }

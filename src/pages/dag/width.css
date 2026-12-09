@@ -136,12 +136,15 @@ main
   article:not(:has(section[data-test-id='user-query'], section[data-test-id='model-response'])),
 [data-chat-scrollport]
   article
-  :has(> section[data-test-id='user-query'], > section[data-test-id='model-response'])
-  > :not(
+  :is(section[data-test-id='user-query'], section[data-test-id='model-response'])
+  ~ :not(section[data-test-id='user-query'], section[data-test-id='model-response'], [data-dag-ui]),
+[data-chat-scrollport]
+  article
+  :is(div, section, details, aside):not(
     section[data-test-id='user-query'],
     section[data-test-id='model-response'],
     [data-dag-ui]
-  ) {
+  ):has(~ section[data-test-id='user-query'], ~ section[data-test-id='model-response']) {
   max-width: var(--dag-width, 830px) !important;
   width: min(100%, var(--dag-width, 830px)) !important;
   margin-inline: auto !important;
@@ -220,32 +223,17 @@ model-response spark-thinking-steps {
       *
   ),
 [data-chat-scrollport]
-  article:not(:has(section[data-test-id='user-query'], section[data-test-id='model-response']))
-  :is(div, section, details):not(
-    [popover],
-    [role='tooltip'],
-    [role='menu'],
-    [role='dialog'],
-    :is(
-        source-inline-chip,
-        browse-web-chip,
-        [popover],
-        [role='tooltip'],
-        [role='menu'],
-        [role='dialog']
-      )
-      *
-  ),
-[data-chat-scrollport]
   article
-  :has(> section[data-test-id='user-query'], > section[data-test-id='model-response'])
-  > :not(section[data-test-id='user-query'], section[data-test-id='model-response'], [data-dag-ui])
   :is(div, section, details):not(
+    [data-dag-ui],
     [popover],
     [role='tooltip'],
     [role='menu'],
     [role='dialog'],
+    :has(section[data-test-id='user-query'], section[data-test-id='model-response']),
     :is(
+        section[data-test-id='user-query'] > * > *,
+        [data-dag-ui],
         source-inline-chip,
         browse-web-chip,
         [popover],

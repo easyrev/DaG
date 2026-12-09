@@ -108,7 +108,7 @@ it('restores multiline Quill drafts, respects existing input, and clears only af
   store[key] = { text: '第一段  \n\n最后一行 ', at: 100, writer: 'previous' };
   document.body.innerHTML =
     '<div class="ql-editor" contenteditable="true"></div><button data-test-id="send-button"></button>';
-  const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+  const sync = watchDrafts(() => 'dag:acct:a', controller.signal).sync;
   sync();
   await settle();
   const input = document.querySelector<HTMLElement>('.ql-editor')!;

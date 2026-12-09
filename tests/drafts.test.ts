@@ -65,7 +65,7 @@ describe('chat drafts', () => {
   it('clears a new-chat draft and rotates the slot even when a host document listener consumes Enter and clears the editor', async () => {
     document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
     const editor = document.querySelector<HTMLElement>('.ql-editor')!;
-    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    const { sync, canSkipMutation } = watchDrafts(() => 'dag:acct:a', controller.signal);
     sync();
     await settle();
     editor.innerHTML = '<p>已经发出去的消息</p>';
@@ -73,6 +73,7 @@ describe('chat drafts', () => {
     await settle();
     const firstKey = Object.keys(store).find((k) => k.startsWith('dag:acct:a:draft:new-'))!;
     expect((store[firstKey] as Draft).text).toBe('已经发出去的消息');
+    expect(canSkipMutation(editor)).toBe(true);
     // Simulate Gemini's host document capture listener clearing the editor and stopping propagation.
     document.addEventListener(
       'keydown',
@@ -83,6 +84,7 @@ describe('chat drafts', () => {
       { capture: true, once: true, signal: controller.signal },
     );
     editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(canSkipMutation(editor)).toBe(false);
     const query = document.createElement('user-query');
     query.innerHTML = '<span class="query-text-line">已经发出去的消息</span>';
     document.body.append(query);
@@ -106,7 +108,7 @@ describe('chat drafts', () => {
     };
     document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
     const editor = document.querySelector<HTMLElement>('.ql-editor')!;
-    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal).sync;
     sync();
     await settle();
     editor.innerHTML = '<p>A 的草稿</p>';
@@ -141,7 +143,7 @@ describe('chat drafts', () => {
     const editor = document.querySelector<HTMLElement>('.ql-editor')!;
     // Tab 1 writes A and refreshes.
     const tab1 = new AbortController();
-    const sync1 = watchDrafts(() => 'dag:acct:a', tab1.signal);
+    const sync1 = watchDrafts(() => 'dag:acct:a', tab1.signal).sync;
     sync1();
     await settle();
     editor.innerHTML = '<p>新对话 A</p>';
@@ -153,7 +155,7 @@ describe('chat drafts', () => {
     tab = 2;
     editor.innerHTML = '<p><br></p>';
     const tab2 = new AbortController();
-    const sync2 = watchDrafts(() => 'dag:acct:a', tab2.signal);
+    const sync2 = watchDrafts(() => 'dag:acct:a', tab2.signal).sync;
     sync2();
     await settle();
     expect(composerText(editor)).toBe('');
@@ -167,7 +169,7 @@ describe('chat drafts', () => {
     tab = 1;
     sessionStorage.setItem('dag:draft-slot:dag:acct:a', slot1);
     editor.innerHTML = '<p><br></p>';
-    const sync1Reload = watchDrafts(() => 'dag:acct:a', controller.signal);
+    const sync1Reload = watchDrafts(() => 'dag:acct:a', controller.signal).sync;
     sync1Reload();
     await settle();
     expect(composerText(editor)).toBe('新对话 A');
@@ -187,7 +189,7 @@ describe('chat drafts', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
     const editor = document.querySelector<HTMLElement>('.ql-editor')!;
-    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal).sync;
     sync();
     await settle();
     let text = '';
@@ -210,7 +212,7 @@ describe('chat drafts', () => {
     history.replaceState(null, '', '/app/chat-live');
     document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
     const editor = document.querySelector<HTMLElement>('.ql-editor')!;
-    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal).sync;
     sync();
     await settle();
     editor.innerHTML = '<p>消息 A</p>';
@@ -239,7 +241,7 @@ describe('chat drafts', () => {
     };
     document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
     const editor = document.querySelector<HTMLElement>('.ql-editor')!;
-    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal).sync;
     sync();
     await settle();
     expect(composerText(editor)).toBe('第一段\n第二段中间位置');
@@ -288,7 +290,7 @@ describe('chat drafts', () => {
     async (order) => {
       document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
       const box = document.querySelector<HTMLElement>('.ql-editor')!;
-      let sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+      let sync = watchDrafts(() => 'dag:acct:a', controller.signal).sync;
       sync();
       await settle();
       const type = (text: string) => {
@@ -316,7 +318,7 @@ describe('chat drafts', () => {
       controller.abort();
       box.replaceChildren();
       controller = new AbortController();
-      sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+      sync = watchDrafts(() => 'dag:acct:a', controller.signal).sync;
       sync();
       await settle();
       expect(composerText(box)).toBe('next unsent');
@@ -328,7 +330,7 @@ describe('chat drafts', () => {
     const text = 'A long prompt with a different ending';
     document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
     const box = document.querySelector<HTMLElement>('.ql-editor')!;
-    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal).sync;
     sync();
     await settle();
     box.textContent = text;
@@ -353,7 +355,7 @@ describe('chat drafts', () => {
     document.body.innerHTML =
       '<div class="ql-editor" contenteditable="true"></div><a href="/app/history">History</a>';
     const box = document.querySelector<HTMLElement>('.ql-editor')!;
-    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal).sync;
     sync();
     await settle();
     const originalSlot = sessionStorage.getItem('dag:draft-slot:dag:acct:a')!;
@@ -384,7 +386,7 @@ describe('chat drafts', () => {
     const newBtn = document.querySelector<HTMLAnchorElement>('[data-test-id="new-chat-button"]')!;
     newBtn.onclick = (e) => e.preventDefault();
     const box = document.querySelector<HTMLElement>('.ql-editor')!;
-    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal).sync;
     sync();
     await settle();
     box.innerHTML = '<p>刚发出去马上点新对话</p>';
@@ -426,7 +428,7 @@ describe('chat drafts', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
     const box = document.querySelector<HTMLElement>('.ql-editor')!;
-    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal).sync;
     sync();
     await vi.advanceTimersByTimeAsync(10);
     const firstSlot = sessionStorage.getItem('dag:draft-slot:dag:acct:a')!;
@@ -457,7 +459,7 @@ describe('chat drafts', () => {
     store[key] = { text: 'old', at: 10, writer: 'old-tab' };
     document.body.innerHTML = '<div class="input-area"><textarea></textarea></div>';
     const box = document.querySelector('textarea')!;
-    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal).sync;
     sync();
     await settle();
     box.focus();
@@ -487,7 +489,7 @@ describe('chat drafts', () => {
     store[key] = { text: '之前的正文', at: 10, writer: 'prev' };
     document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
     const box = document.querySelector<HTMLElement>('.ql-editor')!;
-    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal).sync;
     sync();
     box.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
     await settle();
@@ -533,7 +535,7 @@ describe('chat drafts', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
     const box = document.querySelector<HTMLElement>('.ql-editor')!;
-    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal).sync;
     sync();
     await vi.advanceTimersByTimeAsync(10);
     const firstSlot = sessionStorage.getItem('dag:draft-slot:dag:acct:a')!;
@@ -561,7 +563,7 @@ describe('chat drafts', () => {
     controller = new AbortController();
     document.body.innerHTML = '<div class="ql-editor" contenteditable="true"></div>';
     const reloadedBox = document.querySelector<HTMLElement>('.ql-editor')!;
-    const syncReloaded = watchDrafts(() => 'dag:acct:a', controller.signal);
+    const syncReloaded = watchDrafts(() => 'dag:acct:a', controller.signal).sync;
     syncReloaded();
     await vi.advanceTimersByTimeAsync(20);
     expect(composerText(reloadedBox)).toBe('紧接着输入的未发送草稿 B');
@@ -571,7 +573,7 @@ describe('chat drafts', () => {
     document.body.innerHTML = '<form><div class="input-area"><textarea></textarea></div></form>';
     const form = document.querySelector('form')!;
     const box = document.querySelector('textarea')!;
-    const sync = watchDrafts(() => 'dag:acct:a', controller.signal);
+    const sync = watchDrafts(() => 'dag:acct:a', controller.signal).sync;
     sync();
     await settle();
 
