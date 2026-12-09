@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "DaG",
-  "version": "1.1.5",
+  "version": "1.1.6",
   "default_locale": "en",
   "description": "__MSG_description__",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3YI1IGQT/zUTjJahjkPBwsdsq3fYw9K51Z+RcP1SSE5BFTyc88eFyL+sgMY1rHdjauJcJEFf/Qr4IXZwpLhUAtUirB4LfitdemV7g85dMohnt9I5XIR8C/Cta/1FmrsubiW9rusYf0n2YhhI3BOOt9b2VW1t1V5ECB4mCMqQn2W0FsjjE81/icj1ulL1nP/mVMs6sBdfGZzCdaTVBiDyhG79EhUBJo24WbOh8gej5sHYHxNWhkI7QQ3e4WSE1T0ISqRZ+EBKiuM7lNKECt/Hlp8G8lsmA8a96FSJKbXfg4Sm+aiZnOR7tYpRUqRffNTgvcmKJP40WuxNGg5Qn0ZhawIDAQAB",
