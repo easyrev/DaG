@@ -110,6 +110,17 @@ export function recoverBucket(
 
 export type BucketRead = FolderData | { needsMirror: true };
 
+function hasTitleDiff(a: FolderData, b: FolderData): boolean {
+  for (const [id, refsA] of Object.entries(a.folderContents)) {
+    const refsB = b.folderContents[id] ?? [];
+    if (refsA.length !== refsB.length) return true;
+    for (let i = 0; i < refsA.length; i++) {
+      if (refsA[i]?.title !== refsB[i]?.title) return true;
+    }
+  }
+  return false;
+}
+
 export async function transactBucket(
   key: string,
   mirror: Record<string, unknown> | undefined,
@@ -132,10 +143,12 @@ export async function transactBucket(
     );
   }
   const next = change ? applyFolderChange(current, change) : current;
-  if (change || recovered) {
+  const effectiveChange =
+    Boolean(change) && (change?.type !== 'titles' || hasTitleDiff(current, next));
+  if (effectiveChange || recovered) {
     const updates: Record<string, unknown> = { [key]: next };
     if (recovered && stored[key] != null) updates[key + ':original:' + Date.now()] = stored[key];
-    if (change)
+    if (effectiveChange)
       updates[keys[1]] = JSON.stringify({ data: current, metadata: { timestamp: Date.now() } });
     await local.set(updates);
   }

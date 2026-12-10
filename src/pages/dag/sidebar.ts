@@ -2,6 +2,7 @@ import { uiText } from './locale';
 import type { Scope } from './account';
 import { folderRequest } from './bridge';
 import {
+  applyFolderChange,
   canMoveFolder,
   decodeFolders,
   emptyFolders,
@@ -22,8 +23,17 @@ import {
   readLegacyPageFolders,
 } from './folders/legacy-import';
 import { createPendingFilingController } from './folders/pending-filing';
-import { currentId, currentRef, nativeChats, openChat, sideSelector, validChatUrl } from './gemini';
-import { extractConversationIdFromHref } from './identity';
+import {
+  currentId,
+  currentRef,
+  nativeChats,
+  nativeTitles,
+  openChat,
+  pageNativeTitle,
+  sideSelector,
+  validChatUrl,
+} from './gemini';
+import { conversationKeys, extractConversationIdFromHref } from './identity';
 import { attachTitleTooltip } from './title-tooltip';
 import { button, dialog, icon, menu, node, notice, run, saveFile, surface } from './ui';
 
@@ -40,11 +50,17 @@ export function createSidebar(
 
   let state = emptyFolders(),
     loaded = '',
+    hydrated = '',
     ticket = 0,
     failure = '',
     folded = false,
     narrow = false,
-    activeChatId = currentId() ?? '';
+    activeChatId = currentId() ?? '',
+    trackedPageChatId = activeChatId,
+    lastObservedPageTitle = pageNativeTitle(),
+    blockedPageTitle = '',
+    queuedTitles: Record<string, string> = {},
+    flushingTitles = false;
 
   let observedNav: Element | null = null;
   let observedNavWidth: number | undefined;
@@ -86,6 +102,102 @@ export function createSidebar(
       throw new Error(uiText('The account changed. Select again.', '帐号已切换，请重新选择'));
   };
 
+  function updatePageTitleTracking(chatId: string, rawPageTitle: string) {
+    if (chatId !== trackedPageChatId) {
+      blockedPageTitle = lastObservedPageTitle;
+      trackedPageChatId = chatId;
+    } else if (blockedPageTitle && rawPageTitle !== blockedPageTitle) {
+      blockedPageTitle = '';
+    }
+    lastObservedPageTitle = rawPageTitle;
+  }
+
+  function patchRenderedChatTitle(conversationId: string, nextTitle: string) {
+    for (const item of s.root.querySelectorAll<HTMLElement>('[data-chat-id]')) {
+      if (item.dataset.chatId !== conversationId) continue;
+      const link = item.querySelector<HTMLButtonElement>('.filed');
+      if (!link) continue;
+      link.setAttribute('aria-label', nextTitle);
+      const label = link.querySelector<HTMLElement>('.truncate');
+      if (label) label.textContent = nextTitle;
+      else link.textContent = nextTitle;
+    }
+  }
+
+  async function flushTitleUpdates(scopeCtx: string) {
+    if (flushingTitles) return;
+    flushingTitles = true;
+    try {
+      while (Object.keys(queuedTitles).length > 0) {
+        if (!current(scopeCtx)) {
+          queuedTitles = {};
+          return;
+        }
+        const key = getScope().folder;
+        if (!key) {
+          queuedTitles = {};
+          return;
+        }
+        const batch = queuedTitles;
+        queuedTitles = {};
+        const version = ++ticket;
+        const persisted = await folderRequest(key, { type: 'titles', titles: batch });
+        if (current(scopeCtx) && version === ticket) {
+          if (!sameRenderedFolders(state, persisted)) {
+            state = persisted;
+            render();
+          } else {
+            state = persisted;
+          }
+        }
+      }
+    } catch {
+      if (current(scopeCtx)) void read();
+    } finally {
+      flushingTitles = false;
+    }
+  }
+
+  function syncNativeTitles() {
+    const id = context();
+    if (hydrated !== id || failure || !getScope().folder) return;
+
+    const live = nativeTitles(getScope().route);
+    const chatId = currentId() ?? '';
+    const rawPageTitle = pageNativeTitle();
+    updatePageTitleTracking(chatId, rawPageTitle);
+    if (chatId && !live.has(chatId) && rawPageTitle && rawPageTitle !== blockedPageTitle) {
+      live.set(chatId, rawPageTitle);
+    }
+    if (!live.size) return;
+
+    const updates: Record<string, string> = {};
+    const domPatches: [string, string][] = [];
+    for (const refs of Object.values(state.folderContents)) {
+      for (const ref of refs) {
+        if (ref.customTitle) continue;
+        for (const key of conversationKeys(ref)) {
+          const candidate = live.get(key);
+          if (candidate) {
+            if (candidate !== ref.title) {
+              updates[key] = candidate;
+              domPatches.push([ref.conversationId, candidate]);
+            }
+            break;
+          }
+        }
+      }
+    }
+    if (!domPatches.length) return;
+
+    state = applyFolderChange(state, { type: 'titles', titles: updates });
+    for (const [conversationId, nextTitle] of domPatches) {
+      patchRenderedChatTitle(conversationId, nextTitle);
+    }
+    Object.assign(queuedTitles, updates);
+    void flushTitleUpdates(id);
+  }
+
   async function mutate(change: FolderChange, id: string) {
     checked(id);
     const key = getScope().folder;
@@ -94,8 +206,10 @@ export function createSidebar(
     const data = await folderRequest(key, change);
     if (current(id) && version === ticket) {
       state = data;
+      hydrated = id;
       failure = '';
       render();
+      syncNativeTitles();
     }
   }
 
@@ -120,6 +234,8 @@ export function createSidebar(
       version = ++ticket;
     if (loaded !== id) {
       state = emptyFolders();
+      hydrated = '';
+      queuedTitles = {};
       failure = '';
       loaded = id;
       render();
@@ -129,8 +245,10 @@ export function createSidebar(
       const data = await folderRequest(key);
       if (version === ticket && current(id)) {
         state = data;
+        hydrated = id;
         failure = '';
         render();
+        syncNativeTitles();
         if (!state.folders.length) void tryAutoImportLegacy(id);
       }
     } catch (e) {
@@ -284,7 +402,7 @@ export function createSidebar(
     const id = context(),
       d = dialog(uiText(`Add to “${folder.name}”`, `添加到「${folder.name}」`), { wide: true }),
       opts = [...nativeChats(getScope().route).values()].map((v) => v.ref);
-    const here = currentRef(getScope().route);
+    const here = currentRef(getScope().route, blockedPageTitle);
     if (here && !opts.some((c) => c.conversationId === here.conversationId)) opts.unshift(here);
     const existing = new Set((state.folderContents[folder.id] ?? []).map((c) => c.conversationId));
     const filter = node('input');
@@ -473,14 +591,18 @@ export function createSidebar(
     const branch = node('div', 'folder-branch');
     branch.dataset.branchFor = folderId;
     branch.style.marginInlineStart = Math.min(depth, 5) * 10 + 13 + 'px';
-    for (const ref of items) {
+    for (const initialRef of items) {
+      const liveRef = () =>
+        (state.folderContents[folderId] ?? []).find(
+          (c) => c.conversationId === initialRef.conversationId,
+        ) ?? initialRef;
       const item = node('div', 'row chat-row');
-      item.dataset.chatId = ref.conversationId;
-      const isCurrent = !!activeChatId && ref.conversationId === activeChatId;
+      item.dataset.chatId = initialRef.conversationId;
+      const isCurrent = !!activeChatId && initialRef.conversationId === activeChatId;
       if (isCurrent) item.setAttribute('data-active', '');
       const link = button(
-        ref.title || uiText('Chat', '对话'),
-        () => openChat(ref, getScope().route),
+        initialRef.title || uiText('Chat', '对话'),
+        () => openChat(liveRef(), getScope().route),
         { cls: 'grow filed' },
       );
       link.removeAttribute('title');
@@ -494,13 +616,13 @@ export function createSidebar(
               uiText('Move to folder', '移动到文件夹'),
               () => {
                 checked(id);
-                selectFolder(ref);
+                selectFolder(liveRef());
               },
             ],
             [
               uiText('Remove from folder', '移出文件夹'),
               async () => {
-                await mutate({ type: 'place', folder: null, ref }, id);
+                await mutate({ type: 'place', folder: null, ref: liveRef() }, id);
                 notice(uiText('Removed from folder', '已从文件夹移出'));
               },
             ],
@@ -613,7 +735,7 @@ export function createSidebar(
             [
               uiText('Move current chat', '移动当前对话'),
               () => {
-                const ref = currentRef(getScope().route);
+                const ref = currentRef(getScope().route, blockedPageTitle);
                 if (!ref) throw new Error(uiText('Open a chat first', '请先打开一段对话'));
                 selectFolder(ref);
               },
@@ -830,6 +952,7 @@ export function createSidebar(
           const incoming = decodeFolders(rawNext);
           if (sameRenderedFolders(state, incoming)) {
             state = incoming;
+            hydrated = loaded;
             return;
           }
         } catch {
@@ -850,11 +973,14 @@ export function createSidebar(
   return {
     render,
     sync() {
+      const nextChatId = currentId() ?? '';
+      updatePageTitleTracking(nextChatId, pageNativeTitle());
       const nav = document.querySelector(sideSelector);
       bindNavResize(nav);
       const container = nav?.querySelector('side-navigation-content') ?? nav;
       if (!container) {
         s.el.remove();
+        if (loaded === context()) syncNativeTitles();
         return;
       }
       const chats = resolveAllChatsContainer(container);
@@ -874,7 +1000,6 @@ export function createSidebar(
         narrow = nextNarrow;
         render();
       }
-      const nextChatId = currentId() ?? '';
       if (nextChatId !== activeChatId) {
         activeChatId = nextChatId;
         for (const item of s.root.querySelectorAll<HTMLElement>('[data-chat-id]')) {
@@ -888,10 +1013,11 @@ export function createSidebar(
         }
       }
       if (loaded !== context()) void read();
+      else syncNativeTitles();
       pendingFiling.reconcile();
     },
     moveCurrent() {
-      const ref = currentRef(getScope().route);
+      const ref = currentRef(getScope().route, blockedPageTitle);
       if (ref) selectFolder(ref);
       else notice(uiText('Open a chat first', '请先打开一段对话'));
     },

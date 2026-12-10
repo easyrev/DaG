@@ -211,6 +211,28 @@ observer.observe(document.body, {
   attributeFilter: ['aria-label', 'aria-expanded', 'data-email', 'href'],
 });
 
+const titleObserver = new MutationObserver((records) => {
+  for (const record of records) {
+    const el = record.target instanceof Element ? record.target : record.target.parentElement;
+    if (
+      el?.localName === 'title' ||
+      [...record.addedNodes, ...record.removedNodes].some(
+        (n) => n instanceof Element && n.localName === 'title',
+      )
+    ) {
+      schedule(true);
+      break;
+    }
+  }
+});
+if (document.head) {
+  titleObserver.observe(document.head, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+  });
+}
+
 let theme: boolean | undefined;
 function syncTheme() {
   const d = dark();
@@ -325,6 +347,7 @@ chrome.runtime.onMessage.addListener(listener);
 
 function stop() {
   observer.disconnect();
+  titleObserver.disconnect();
   themeObserver.disconnect();
   clearTimeout(scheduled);
   lifetime.abort();

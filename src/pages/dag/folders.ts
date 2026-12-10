@@ -12,6 +12,7 @@ export type FolderChange =
   | { type: 'expand'; id: string; value: boolean }
   | { type: 'delete'; id: string }
   | { type: 'place'; folder: string | null; ref: ConversationReference }
+  | { type: 'titles'; titles: Record<string, string> }
   | { type: 'merge'; payload: unknown };
 
 export const FOLDER_EXPORT_FORMAT = 'dag.folders.v1';
@@ -258,6 +259,26 @@ export function applyFolderChange(
             ? prior.title
             : change.ref.title || prior?.title || uiText('Chat', '对话'),
         });
+      break;
+    }
+    case 'titles': {
+      for (const refs of Object.values(data.folderContents)) {
+        for (const ref of refs) {
+          if (ref.customTitle) continue;
+          let nextTitle = '';
+          for (const key of conversationKeys(ref)) {
+            const candidate = Object.hasOwn(change.titles, key) ? change.titles[key]?.trim() : '';
+            if (candidate) {
+              nextTitle = candidate;
+              break;
+            }
+          }
+          if (nextTitle && nextTitle !== ref.title) {
+            ref.title = nextTitle;
+            ref.updatedAt = now;
+          }
+        }
+      }
       break;
     }
     case 'merge': {

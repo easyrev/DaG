@@ -629,3 +629,187 @@ it('opens chat actions before changing a filed conversation', async () => {
   root.querySelector<HTMLButtonElement>('.menu [aria-label="移出文件夹"]')!.click();
   await vi.waitFor(() => expect((store[key] as typeof folders).folderContents.f).toEqual([]));
 });
+
+it('updates a filed Start-a-chat-here conversation when Gemini later replaces the initial 100-char prompt title', async () => {
+  const { createSidebar } = await import('../src/pages/dag/sidebar');
+  const scope = scopes('/app', 'a@example.org', {}, false);
+  const key = scope.folder!;
+  let initial = applyFolderChange(emptyFolders(), {
+    type: 'create',
+    id: 'f',
+    name: '研究',
+    parent: null,
+  });
+  initial = applyFolderChange(initial, {
+    type: 'create',
+    id: 'f2',
+    name: '归档',
+    parent: null,
+  });
+  store[key] = initial;
+
+  const firstLine = '首'.repeat(108);
+  document.title = 'Google Gemini';
+  document.body.innerHTML =
+    `<bard-sidenav><side-navigation-content><a aria-label="New chat" href="/app"></a><conversations-list></conversations-list></side-navigation-content></bard-sidenav>` +
+    `<div class="ql-editor" contenteditable="true"><p>${firstLine}</p><p>第二行细节</p></div>` +
+    `<button data-test-id="send-button">Send</button>`;
+  document.querySelector('a')!.onclick = (e) => e.preventDefault();
+
+  const sidebar = createSidebar(() => scope, controller.signal);
+  sidebar.sync();
+  await settle();
+  await settle();
+
+  const root = document.querySelector('dag-folders')!.shadowRoot!;
+  root.querySelector<HTMLButtonElement>('[aria-label="研究的操作"]')!.click();
+  root.querySelector<HTMLButtonElement>('[aria-label="在这里开新对话"]')!.click();
+  await settle();
+  await settle();
+
+  document.querySelector<HTMLButtonElement>('[data-test-id="send-button"]')!.click();
+  await settle();
+
+  // Archive happens immediately after the first message mounts, before Gemini generates a title.
+  history.pushState(null, '', '/app/delayed-chat');
+  const question = document.createElement('user-query');
+  question.innerHTML = `<span class="query-text-line">${firstLine}</span><span class="query-text-line">第二行细节</span>`;
+  document.body.append(question);
+  document.querySelector('conversations-list')!.innerHTML =
+    '<a href="/app/delayed-chat">New chat</a>';
+  sidebar.sync();
+  await settle();
+  await settle();
+  await settle();
+
+  const truncatedPrompt = '首'.repeat(100);
+  expect((store[key] as ReturnType<typeof emptyFolders>).folderContents.f[0]).toMatchObject({
+    conversationId: 'delayed-chat',
+    title: truncatedPrompt,
+  });
+  expect(root.querySelector('[data-chat-id="delayed-chat"] .filed')?.textContent).toBe(
+    truncatedPrompt,
+  );
+  expect(pending).toBeNull();
+
+  const siblingToggleBefore = root.querySelectorAll('.folder-toggle')[1];
+
+  // Gemini later finishes generating the native title on the hidden sidebar row.
+  document.querySelector('conversations-list')!.innerHTML =
+    '<a href="/app/delayed-chat"><div class="conversation-title">Gemini 生成的正式标题</div></a>';
+  sidebar.sync();
+  await settle();
+  await settle();
+
+  expect((store[key] as ReturnType<typeof emptyFolders>).folderContents.f[0]).toMatchObject({
+    conversationId: 'delayed-chat',
+    title: 'Gemini 生成的正式标题',
+  });
+  const filedBtn = root.querySelector<HTMLButtonElement>('[data-chat-id="delayed-chat"] .filed')!;
+  expect(filedBtn.textContent).toBe('Gemini 生成的正式标题');
+  expect(filedBtn.getAttribute('aria-label')).toBe('Gemini 生成的正式标题');
+  expect(root.querySelectorAll('.folder-toggle')[1]).toBe(siblingToggleBefore);
+
+  // Moving the chat via its row menu after an in-place title patch must keep the new title.
+  root.querySelector<HTMLButtonElement>('[data-chat-id="delayed-chat"] .reveal')!.click();
+  root.querySelector<HTMLButtonElement>('.menu [aria-label="移动到文件夹"]')!.click();
+  const dialogRoot = document.querySelector('dag-dialog')!.shadowRoot!;
+  expect(dialogRoot.querySelector('.dialog-context')?.textContent).toContain(
+    'Gemini 生成的正式标题',
+  );
+  dialogRoot.querySelector<HTMLButtonElement>('.folder-pick:not(.is-current)')!.click();
+  await settle();
+  await settle();
+  expect((store[key] as ReturnType<typeof emptyFolders>).folderContents.f2[0]).toMatchObject({
+    conversationId: 'delayed-chat',
+    title: 'Gemini 生成的正式标题',
+  });
+  document.title = '';
+});
+
+it('syncs active top-bar and document titles when All is collapsed while fencing stale previous-route headers', async () => {
+  const { createSidebar } = await import('../src/pages/dag/sidebar');
+  const scope = scopes('/app', 'a@example.org', {}, false);
+  const key = scope.folder!;
+  let folders = applyFolderChange(emptyFolders(), {
+    type: 'create',
+    id: 'f',
+    name: '研究',
+    parent: null,
+  });
+  folders = applyFolderChange(folders, {
+    type: 'place',
+    folder: 'f',
+    ref: { conversationId: 'other', url: '/app/other', title: '另一段已归档对话', addedAt: 1 },
+  });
+  store[key] = folders;
+
+  history.replaceState(null, '', '/app/prev');
+  document.body.innerHTML =
+    '<top-bar-actions><div class="conversation-title">上一段旧标题</div></top-bar-actions>' +
+    '<bard-sidenav><side-navigation-content><a aria-label="New chat" href="/app"></a><expandable-section data-test-id="chats-expandable-section"><button>All</button></expandable-section></side-navigation-content></bard-sidenav>' +
+    '<div class="ql-editor" contenteditable="true"><p>折叠列表下的首条消息</p></div>' +
+    '<button data-test-id="send-button">Send</button>';
+  document.querySelector('a')!.onclick = (e) => e.preventDefault();
+
+  const sidebar = createSidebar(() => scope, controller.signal);
+  sidebar.sync();
+  await settle();
+  await settle();
+
+  const root = document.querySelector('dag-folders')!.shadowRoot!;
+  root.querySelector<HTMLButtonElement>('[aria-label="研究的操作"]')!.click();
+  root.querySelector<HTMLButtonElement>('[aria-label="在这里开新对话"]')!.click();
+  await settle();
+  await settle();
+
+  history.pushState(null, '', '/app');
+  document.querySelector<HTMLButtonElement>('[data-test-id="send-button"]')!.click();
+  await settle();
+
+  // Navigate to new chat while top-bar still carries the stale title from `/app/prev`.
+  history.pushState(null, '', '/app/no-list-chat');
+  const question = document.createElement('user-query');
+  question.innerHTML = '<span class="query-text-line">折叠列表下的首条消息</span>';
+  document.body.append(question);
+  sidebar.sync();
+  await settle();
+  await settle();
+  await settle();
+
+  expect((store[key] as ReturnType<typeof emptyFolders>).folderContents.f[0]).toMatchObject({
+    conversationId: 'no-list-chat',
+    title: '折叠列表下的首条消息',
+  });
+
+  // Gemini updates top-bar conversation title while All remains collapsed.
+  document.querySelector('top-bar-actions .conversation-title')!.textContent =
+    '折叠列表下生成的新标题';
+  sidebar.sync();
+  await settle();
+  await settle();
+
+  expect((store[key] as ReturnType<typeof emptyFolders>).folderContents.f[0]?.title).toBe(
+    '折叠列表下生成的新标题',
+  );
+
+  // Navigating to `/app/other` before Gemini updates the header must NOT leak the previous header onto `other`.
+  history.pushState(null, '', '/app/other');
+  sidebar.sync();
+  await settle();
+  await settle();
+  expect((store[key] as ReturnType<typeof emptyFolders>).folderContents.f[1]?.title).toBe(
+    '另一段已归档对话',
+  );
+
+  // Once the header clears and document.title updates to `<Title> - Gemini`, `other` updates cleanly.
+  document.querySelector('top-bar-actions')!.remove();
+  document.title = '通过页面标题同步的名字 - Gemini';
+  sidebar.sync();
+  await settle();
+  await settle();
+  expect((store[key] as ReturnType<typeof emptyFolders>).folderContents.f[1]?.title).toBe(
+    '通过页面标题同步的名字',
+  );
+  document.title = '';
+});

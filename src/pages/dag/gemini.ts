@@ -18,6 +18,23 @@ export const newSelector =
   '[data-test-id="new-chat-button"] a[href],a[data-test-id="new-chat-button"],button[data-test-id="new-chat-button"],a[aria-label="New chat"],a[aria-label="发起新对话"],a[aria-label="新对话"]';
 export const modelSelector =
   '[data-test-id="bard-mode-menu-button"],[data-test-id="model-selector"],button.input-area-switch';
+const topBarTitleSelector =
+  'top-bar-actions .conversation-title,.conversation-title-container .conversation-title,conversation-title .conversation-title,[data-test-id="conversation-title-button"],[data-test-id="conversation-title"],[data-testid="conversation-title"]';
+const nonTitleDecorationSelector =
+  'mat-icon,gem-icon,google-symbols,svg,style,script,button,[role="button"],.cdk-visually-hidden,.sr-only,[aria-hidden="true"]';
+const placeholderChatTitles = new Set([
+  'chat',
+  'untitled',
+  'untitled chat',
+  'new chat',
+  'gemini',
+  'google gemini',
+  '对话',
+  '未命名',
+  '未命名对话',
+  '新对话',
+  '发起新对话',
+]);
 export const sharedPage = () => /^\/(?:u\/\d+\/)?share\//.test(location.pathname);
 export const chatPage = () => /^\/(?:u\/\d+\/)?(?:app|gem)(?:\/|$)/.test(location.pathname);
 export const newChat = () => /^\/(?:u\/\d+\/)?(?:app\/?)?$/.test(location.pathname);
@@ -70,6 +87,68 @@ export function questionText(el: HTMLElement) {
     ) ?? el;
   return (lines.length ? lines.map((l) => l.textContent ?? '').join('\n') : textOf(target)).trim();
 }
+export function isPlaceholderChatTitle(value: string | null | undefined): boolean {
+  if (!value) return true;
+  const normalized = value
+    .replace(/\u200b/g, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+  return !normalized || placeholderChatTitles.has(normalized);
+}
+function cleanTitleText(el: Element): string {
+  if (!el.querySelector(nonTitleDecorationSelector)) {
+    return (el.textContent ?? '').replace(/\u200b/g, '').trim();
+  }
+  let text = '';
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+    acceptNode(n) {
+      const decorated = n.parentElement?.closest(nonTitleDecorationSelector);
+      return decorated && el.contains(decorated)
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  while (walker.nextNode()) text += walker.currentNode.nodeValue ?? '';
+  return text.replace(/\u200b/g, '').trim();
+}
+function nativeLinkTitle(link: HTMLAnchorElement): string {
+  const titleEl = link.querySelector(
+    '.conversation-title,[data-test-id="conversation-title"],[data-testid="conversation-title"]',
+  );
+  const candidates = [
+    titleEl ? cleanTitleText(titleEl) : '',
+    cleanTitleText(link),
+    (link.getAttribute('aria-label') ?? '').replace(/\u200b/g, '').trim(),
+  ];
+  for (const candidate of candidates) {
+    if (!isPlaceholderChatTitle(candidate)) return candidate;
+  }
+  return '';
+}
+export function pageNativeTitle(doc: Document = document): string {
+  for (const el of doc.querySelectorAll<HTMLElement>(topBarTitleSelector)) {
+    if (el.closest(sideSelector) || el.closest('[data-dag-ui],[role="dialog"],[role="menu"]'))
+      continue;
+    const text = cleanTitleText(el);
+    if (!isPlaceholderChatTitle(text)) return text;
+  }
+  const rawDocTitle = doc.title.replace(/\u200b/g, '').trim();
+  const match = /^(.+?)\s+[-–—]\s+(?:Google\s+)?Gemini$/i.exec(rawDocTitle);
+  const fromDoc = match?.[1]?.trim() ?? '';
+  return isPlaceholderChatTitle(fromDoc) ? '' : fromDoc;
+}
+export function firstPromptTitle(doc: Document = document): string {
+  const line = doc.querySelector<HTMLElement>('.query-text-line')?.textContent?.trim();
+  if (line) return line.slice(0, 100);
+  const first = doc.querySelector<HTMLElement>(questionSelector);
+  if (!first) return '';
+  const firstLine = questionText(first)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find(Boolean);
+  return firstLine ? firstLine.slice(0, 100) : '';
+}
 export function currentId() {
   return extractConversationIdFromHref(location.href);
 }
@@ -85,44 +164,53 @@ export function validChatUrl(href: string, route: string) {
 }
 export function nativeChats(
   route: string,
-): Map<string, { link: HTMLAnchorElement; ref: ConversationReference }> {
-  const chats = new Map<string, { link: HTMLAnchorElement; ref: ConversationReference }>();
+): Map<string, { link: HTMLAnchorElement; ref: ConversationReference; hasNativeTitle: boolean }> {
+  const chats = new Map<
+    string,
+    { link: HTMLAnchorElement; ref: ConversationReference; hasNativeTitle: boolean }
+  >();
   const side = document.querySelector(sideSelector);
   for (const link of side?.querySelectorAll<HTMLAnchorElement>('a[href]') ?? []) {
+    if (link.closest('[data-dag-ui]')) continue;
     const url = validChatUrl(link.href, route),
       id = url && extractConversationIdFromHref(url);
     if (!id || !url) continue;
-    const label =
-      link.querySelector('.conversation-title,[data-test-id="conversation-title"]')?.textContent ||
-      link.textContent ||
-      link.getAttribute('aria-label') ||
-      uiText('Chat', '对话');
+    const nativeTitle = nativeLinkTitle(link);
+    const prev = chats.get(id);
+    if (prev?.hasNativeTitle && !nativeTitle) continue;
     chats.set(id, {
       link,
-      ref: { conversationId: id, url, title: label.trim(), addedAt: Date.now() },
+      hasNativeTitle: Boolean(nativeTitle),
+      ref: {
+        conversationId: id,
+        url,
+        title: nativeTitle || prev?.ref.title || uiText('Chat', '对话'),
+        addedAt: Date.now(),
+      },
     });
   }
   return chats;
 }
-export function currentRef(route: string): ConversationReference | null {
+export function nativeTitles(route: string): Map<string, string> {
+  const titles = new Map<string, string>();
+  for (const [id, entry] of nativeChats(route)) {
+    if (entry.hasNativeTitle) titles.set(id, entry.ref.title);
+  }
+  return titles;
+}
+export function currentRef(route: string, stalePageTitle = ''): ConversationReference | null {
   const id = currentId();
   if (!id) return null;
-  return (
-    nativeChats(route).get(id)?.ref ?? {
-      conversationId: id,
-      url: location.pathname,
-      title:
-        document
-          .querySelector(
-            'top-bar-actions .conversation-title,.conversation-title-container .conversation-title',
-          )
-          ?.textContent?.trim() ||
-        document.querySelector('.query-text-line')?.textContent?.trim().slice(0, 100) ||
-        document.title.replace(/\s*[-–]\s*Gemini$/, '') ||
-        uiText('Chat', '对话'),
-      addedAt: Date.now(),
-    }
-  );
+  const native = nativeChats(route).get(id);
+  if (native?.hasNativeTitle) return native.ref;
+  const livePageTitle = pageNativeTitle();
+  const validPageTitle = livePageTitle && livePageTitle !== stalePageTitle ? livePageTitle : '';
+  return {
+    conversationId: id,
+    url: native?.ref.url ?? location.pathname,
+    title: validPageTitle || firstPromptTitle() || uiText('Chat', '对话'),
+    addedAt: Date.now(),
+  };
 }
 export function openChat(ref: ConversationReference, route: string) {
   const url =

@@ -11,6 +11,7 @@ import {
   newChat,
   newSelector,
   openNew,
+  pageNativeTitle,
   questionSelector,
   questionText,
   sendSelector,
@@ -23,6 +24,7 @@ export interface PendingFiling {
   scope: string;
   folder: string;
   from: string;
+  fromTitle?: string;
   known?: string[];
   sent: boolean;
   prompt?: string;
@@ -66,6 +68,7 @@ export function createPendingFilingController(opts: {
       scope: id,
       folder: folderId,
       from: currentId() ?? '',
+      fromTitle: pageNativeTitle() || undefined,
       known,
       sent: false,
       created: Date.now(),
@@ -179,7 +182,7 @@ export function createPendingFilingController(opts: {
         .catch(() => {});
     }
     if (!pending || busy || pending.scope !== getContextId() || !pending.sent) return;
-    const ref = currentRef(getScope().route);
+    const ref = currentRef(getScope().route, pending.fromTitle);
     if (!ref || ref.conversationId === pending.from) return;
     if (pending.known?.includes(ref.conversationId)) return;
     const first = document.querySelector<HTMLElement>(questionSelector);
