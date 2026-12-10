@@ -802,8 +802,11 @@ it('syncs active top-bar and document titles when All is collapsed while fencing
     '另一段已归档对话',
   );
 
-  // Once the header clears and document.title updates to `<Title> - Gemini`, `other` updates cleanly.
+  // Once `/app/other` loads its own title and is later renamed via `document.title`, `other` updates cleanly.
   document.querySelector('top-bar-actions')!.remove();
+  document.title = '另一段已归档对话 - Gemini';
+  sidebar.sync();
+  await settle();
   document.title = '通过页面标题同步的名字 - Gemini';
   sidebar.sync();
   await settle();
@@ -812,4 +815,201 @@ it('syncs active top-bar and document titles when All is collapsed while fencing
     '通过页面标题同步的名字',
   );
   document.title = '';
+});
+
+it('never ping-pongs or overwrites newer titles when two tabs of the same account display new vs stale DOM titles', async () => {
+  const { createSidebar } = await import('../src/pages/dag/sidebar');
+  const scope = scopes('/app', 'a@example.org', {}, false);
+  const key = scope.folder!;
+  let initial = applyFolderChange(emptyFolders(), {
+    type: 'create',
+    id: 'f',
+    name: '研究',
+    parent: null,
+  });
+  initial = applyFolderChange(initial, {
+    type: 'place',
+    folder: 'f',
+    ref: {
+      conversationId: 'shared',
+      url: '/app/shared',
+      title: '旧标题',
+      addedAt: 1,
+    },
+  });
+  initial = applyFolderChange(initial, {
+    type: 'place',
+    folder: 'f',
+    ref: {
+      conversationId: 'provisional-chat',
+      url: '/app/provisional-chat',
+      title: '首条消息临时标题',
+      provisionalTitle: true,
+      addedAt: 2,
+    },
+  });
+  store[key] = initial;
+
+  // Simulate two separate tabs sharing chrome.storage.local and chrome.storage.onChanged,
+  // where switching the active DOM tree lets each tab run against its own Gemini sidebar snapshot.
+  const tabADom = document.createElement('div');
+  tabADom.innerHTML =
+    '<bard-sidenav><side-navigation-content><conversations-list>' +
+    '<a href="/app/shared"><div class="conversation-title">旧标题</div></a>' +
+    '<a href="/app/provisional-chat">New chat</a>' +
+    '</conversations-list></side-navigation-content></bard-sidenav>';
+
+  const tabBDom = document.createElement('div');
+  tabBDom.innerHTML =
+    '<bard-sidenav><side-navigation-content><conversations-list>' +
+    '<a href="/app/shared"><div class="conversation-title">旧标题</div></a>' +
+    '<a href="/app/provisional-chat"><div class="conversation-title">首条消息临时标题</div></a>' +
+    '</conversations-list></side-navigation-content></bard-sidenav>';
+
+  const listenerTabMap = new Map<(v: object, area: string) => void, HTMLElement>();
+  let titleWrites = 0;
+
+  const activateDom = (dom: HTMLElement) => {
+    document.body.replaceChildren(dom);
+  };
+
+  const baseSendMessage = chrome.runtime.sendMessage;
+  const origAddListener = chrome.storage.onChanged.addListener;
+  let registeringDom: HTMLElement = tabADom;
+  chrome.storage.onChanged.addListener = (fn: (v: object, area: string) => void) => {
+    listenerTabMap.set(fn, registeringDom);
+    origAddListener(fn);
+  };
+
+  const pendingNotifications: Array<{ fn: (v: object, area: string) => void; nextVal: unknown }> =
+    [];
+  chrome.runtime.sendMessage = (async (m: {
+    kind: string;
+    key: string;
+    change?: FolderChange;
+    value?: unknown;
+    expected?: Draft;
+  }) => {
+    const prev = m.kind === 'folders' ? store[m.key] : undefined;
+    const res = await (
+      baseSendMessage as (arg: typeof m) => Promise<{ ok: boolean; value: unknown }>
+    )(m);
+    if (m.kind === 'folders' && m.change) {
+      if (m.change.type === 'titles') titleWrites++;
+      const nextVal = store[m.key];
+      if (JSON.stringify(prev) !== JSON.stringify(nextVal)) {
+        for (const fn of listeners) {
+          pendingNotifications.push({ fn, nextVal });
+        }
+      }
+    }
+    return res;
+  }) as typeof chrome.runtime.sendMessage;
+
+  const drainCrossTabEvents = async () => {
+    let rounds = 0;
+    while (pendingNotifications.length > 0) {
+      rounds++;
+      expect(rounds).toBeLessThan(10);
+      const batch = pendingNotifications.splice(0, pendingNotifications.length);
+      for (const { fn, nextVal } of batch) {
+        const dom = listenerTabMap.get(fn);
+        if (dom) activateDom(dom);
+        fn({ [key]: { newValue: nextVal } }, 'local');
+        await settle();
+        await settle();
+      }
+    }
+  };
+
+  registeringDom = tabADom;
+  activateDom(tabADom);
+  const tabA = createSidebar(() => scope, controller.signal);
+  tabA.sync();
+  await settle();
+  await settle();
+
+  registeringDom = tabBDom;
+  activateDom(tabBDom);
+  const tabB = createSidebar(() => scope, controller.signal);
+  tabB.sync();
+  await settle();
+  await settle();
+  await drainCrossTabEvents();
+  expect(titleWrites).toBe(0);
+
+  // Tab A receives the new native titles from Gemini while Tab B's DOM remains stuck on the old titles.
+  activateDom(tabADom);
+  tabADom.querySelector('a[href="/app/shared"] .conversation-title')!.textContent = '新标题';
+  tabADom.querySelector('a[href="/app/provisional-chat"]')!.innerHTML =
+    '<div class="conversation-title">Gemini 正式标题</div>';
+  tabA.sync();
+  await settle();
+  await settle();
+
+  // Propagate chrome.storage.onChanged to Tab B (whose DOM still shows '旧标题' and '首条消息临时标题')
+  // and run Tab B's sync() as well — Tab B must NOT write the stale titles back!
+  await drainCrossTabEvents();
+  activateDom(tabBDom);
+  tabB.sync();
+  await settle();
+  await settle();
+  await drainCrossTabEvents();
+
+  expect(titleWrites).toBe(1);
+  const savedAfterTabA = (store[key] as ReturnType<typeof emptyFolders>).folderContents.f;
+  expect(savedAfterTabA.find((c) => c.conversationId === 'shared')?.title).toBe('新标题');
+  expect(savedAfterTabA.find((c) => c.conversationId === 'provisional-chat')).toMatchObject({
+    conversationId: 'provisional-chat',
+    title: 'Gemini 正式标题',
+  });
+  expect(
+    savedAfterTabA.find((c) => c.conversationId === 'provisional-chat')?.provisionalTitle,
+  ).toBeUndefined();
+
+  const tabARoot = tabADom.querySelector('dag-folders')!.shadowRoot!;
+  const tabBRoot = tabBDom.querySelector('dag-folders')!.shadowRoot!;
+  expect(tabARoot.querySelector('[data-chat-id="shared"] .filed')?.textContent).toBe('新标题');
+  expect(tabBRoot.querySelector('[data-chat-id="shared"] .filed')?.textContent).toBe('新标题');
+  expect(tabBRoot.querySelector('[data-chat-id="provisional-chat"] .filed')?.textContent).toBe(
+    'Gemini 正式标题',
+  );
+
+  // A third tab mounting later with a stale cached DOM ('旧标题') also adopts '新标题' without writing back.
+  const tabCDom = document.createElement('div');
+  tabCDom.innerHTML =
+    '<bard-sidenav><side-navigation-content><conversations-list>' +
+    '<a href="/app/shared"><div class="conversation-title">旧标题</div></a>' +
+    '</conversations-list></side-navigation-content></bard-sidenav>';
+  registeringDom = tabCDom;
+  activateDom(tabCDom);
+  const tabC = createSidebar(() => scope, controller.signal);
+  tabC.sync();
+  await settle();
+  await settle();
+  await drainCrossTabEvents();
+  expect(titleWrites).toBe(1);
+  expect(
+    tabCDom
+      .querySelector('dag-folders')!
+      .shadowRoot!.querySelector('[data-chat-id="shared"] .filed')?.textContent,
+  ).toBe('新标题');
+
+  // If the user actively renames the chat inside Tab B ('旧标题' -> '标签页B主动重命名'), it propagates cleanly once.
+  activateDom(tabBDom);
+  tabBDom.querySelector('a[href="/app/shared"] .conversation-title')!.textContent =
+    '标签页B主动重命名';
+  tabB.sync();
+  await settle();
+  await settle();
+  await drainCrossTabEvents();
+  expect(titleWrites).toBe(2);
+  expect(
+    (store[key] as ReturnType<typeof emptyFolders>).folderContents.f.find(
+      (c) => c.conversationId === 'shared',
+    )?.title,
+  ).toBe('标签页B主动重命名');
+  expect(tabARoot.querySelector('[data-chat-id="shared"] .filed')?.textContent).toBe(
+    '标签页B主动重命名',
+  );
 });

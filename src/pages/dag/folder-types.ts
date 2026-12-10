@@ -16,6 +16,7 @@ export interface ConversationReference {
   addedAt: number;
   updatedAt?: number;
   customTitle?: boolean;
+  provisionalTitle?: boolean;
   sortIndex?: number;
 }
 

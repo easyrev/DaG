@@ -26,8 +26,8 @@ import { createPendingFilingController } from './folders/pending-filing';
 import {
   currentId,
   currentRef,
+  isPlaceholderChatTitle,
   nativeChats,
-  nativeTitles,
   openChat,
   pageNativeTitle,
   sideSelector,
@@ -61,6 +61,7 @@ export function createSidebar(
     blockedPageTitle = '',
     queuedTitles: Record<string, string> = {},
     flushingTitles = false;
+  const observedDomTitles = new Map<string, string>();
 
   let observedNav: Element | null = null;
   let observedNavWidth: number | undefined;
@@ -162,14 +163,24 @@ export function createSidebar(
     const id = context();
     if (hydrated !== id || failure || !getScope().folder) return;
 
-    const live = nativeTitles(getScope().route);
+    const chats = nativeChats(getScope().route);
+    const live = new Map<string, string>();
+    const untitled = new Set<string>();
+    for (const [cid, entry] of chats) {
+      if (entry.hasNativeTitle) live.set(cid, entry.ref.title);
+      else untitled.add(cid);
+    }
     const chatId = currentId() ?? '';
     const rawPageTitle = pageNativeTitle();
     updatePageTitleTracking(chatId, rawPageTitle);
-    if (chatId && !live.has(chatId) && rawPageTitle && rawPageTitle !== blockedPageTitle) {
-      live.set(chatId, rawPageTitle);
+    if (chatId && !live.has(chatId)) {
+      if (rawPageTitle && rawPageTitle !== blockedPageTitle) {
+        live.set(chatId, rawPageTitle);
+        untitled.delete(chatId);
+      } else if (!rawPageTitle) {
+        untitled.add(chatId);
+      }
     }
-    if (!live.size) return;
 
     const updates: Record<string, string> = {};
     const domPatches: [string, string][] = [];
@@ -178,16 +189,28 @@ export function createSidebar(
         if (ref.customTitle) continue;
         for (const key of conversationKeys(ref)) {
           const candidate = live.get(key);
-          if (candidate) {
-            if (candidate !== ref.title) {
-              updates[key] = candidate;
-              domPatches.push([ref.conversationId, candidate]);
-            }
-            break;
+          if (!candidate) continue;
+          const prevDom = observedDomTitles.get(key);
+          const isProvisional = Boolean(ref.provisionalTitle) || isPlaceholderChatTitle(ref.title);
+          // Only push non-provisional title changes when THIS tab observed a live DOM transition,
+          // preventing a stale background tab from writing its older DOM title back on storage sync.
+          const domChangedInThisTab = prevDom !== undefined && prevDom !== candidate;
+          if (candidate !== ref.title && (isProvisional || domChangedInThisTab)) {
+            updates[key] = candidate;
+            domPatches.push([ref.conversationId, candidate]);
           }
+          break;
         }
       }
     }
+
+    for (const cid of untitled) {
+      if (!observedDomTitles.has(cid)) observedDomTitles.set(cid, '');
+    }
+    for (const [cid, title] of live) {
+      observedDomTitles.set(cid, title);
+    }
+
     if (!domPatches.length) return;
 
     state = applyFolderChange(state, { type: 'titles', titles: updates });
@@ -236,6 +259,7 @@ export function createSidebar(
       state = emptyFolders();
       hydrated = '';
       queuedTitles = {};
+      observedDomTitles.clear();
       failure = '';
       loaded = id;
       render();

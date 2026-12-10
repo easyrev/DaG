@@ -115,7 +115,12 @@ function hasTitleDiff(a: FolderData, b: FolderData): boolean {
     const refsB = b.folderContents[id] ?? [];
     if (refsA.length !== refsB.length) return true;
     for (let i = 0; i < refsA.length; i++) {
-      if (refsA[i]?.title !== refsB[i]?.title) return true;
+      if (
+        refsA[i]?.title !== refsB[i]?.title ||
+        Boolean(refsA[i]?.provisionalTitle) !== Boolean(refsB[i]?.provisionalTitle)
+      ) {
+        return true;
+      }
     }
   }
   return false;

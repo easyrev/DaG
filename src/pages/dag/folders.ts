@@ -250,15 +250,23 @@ export function applyFolderChange(
         prior ??= refs.find(matches);
         data.folderContents[id] = refs.filter((c) => !matches(c));
       }
-      if (change.folder)
-        (data.folderContents[change.folder] ??= []).unshift({
+      if (change.folder) {
+        const placed: ConversationReference = {
           ...change.ref,
           ...prior,
           url: change.ref.url || prior?.url || '',
           title: prior?.customTitle
             ? prior.title
             : change.ref.title || prior?.title || uiText('Chat', '对话'),
-        });
+        };
+        if (prior?.customTitle) {
+          delete placed.provisionalTitle;
+        } else if (change.ref.title) {
+          if (change.ref.provisionalTitle) placed.provisionalTitle = true;
+          else delete placed.provisionalTitle;
+        }
+        (data.folderContents[change.folder] ??= []).unshift(placed);
+      }
       break;
     }
     case 'titles': {
@@ -273,8 +281,9 @@ export function applyFolderChange(
               break;
             }
           }
-          if (nextTitle && nextTitle !== ref.title) {
+          if (nextTitle && (nextTitle !== ref.title || ref.provisionalTitle)) {
             ref.title = nextTitle;
+            delete ref.provisionalTitle;
             ref.updatedAt = now;
           }
         }

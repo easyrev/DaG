@@ -205,10 +205,19 @@ export function currentRef(route: string, stalePageTitle = ''): ConversationRefe
   if (native?.hasNativeTitle) return native.ref;
   const livePageTitle = pageNativeTitle();
   const validPageTitle = livePageTitle && livePageTitle !== stalePageTitle ? livePageTitle : '';
+  if (validPageTitle) {
+    return {
+      conversationId: id,
+      url: native?.ref.url ?? location.pathname,
+      title: validPageTitle,
+      addedAt: Date.now(),
+    };
+  }
   return {
     conversationId: id,
     url: native?.ref.url ?? location.pathname,
-    title: validPageTitle || firstPromptTitle() || uiText('Chat', '对话'),
+    title: firstPromptTitle() || uiText('Chat', '对话'),
+    provisionalTitle: true,
     addedAt: Date.now(),
   };
 }
