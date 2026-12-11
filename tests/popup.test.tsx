@@ -220,4 +220,23 @@ describe('DaG popup (Plan A)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Standard' }));
     expect(screen.queryByRole('button', { name: 'Custom' })).toBeNull();
   });
+
+  it('loads the entire popup module graph cleanly when CSSStyleSheet.replaceSync is unavailable', async () => {
+    const origDesc = Object.getOwnPropertyDescriptor(CSSStyleSheet.prototype, 'replaceSync');
+    Object.defineProperty(CSSStyleSheet.prototype, 'replaceSync', {
+      configurable: true,
+      value: undefined,
+    });
+    try {
+      vi.resetModules();
+      setupChromeMock({ preferredModel: '4 Carbon · 高' });
+      const { App: FreshApp } = await import('../src/pages/dag/popup/App');
+      render(<FreshApp />);
+      await screen.findByText('4 Carbon · 高');
+    } finally {
+      if (origDesc) {
+        Object.defineProperty(CSSStyleSheet.prototype, 'replaceSync', origDesc);
+      }
+    }
+  });
 });

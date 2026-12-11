@@ -1,19 +1,16 @@
 import { uiText } from './locale';
 import { editor, modelSelector, newChat, newSelector, textOf, waitFor } from './gemini';
+import {
+  THINKING_LEVELS,
+  defaultTierLabel,
+  formatModelSummary,
+  type Model,
+  type ThinkingLevel,
+} from './model-pref';
 import { notice } from './ui';
 
-export type ThinkingLevel = 'low' | 'medium' | 'high';
+export { formatModelSummary, type Model, type ThinkingLevel };
 
-export interface Model {
-  id: string;
-  label: string;
-  thinkingLevel?: ThinkingLevel;
-  thinkingLabel?: string;
-  triggerPrimary?: string;
-  triggerBadge?: string;
-}
-
-const THINKING_LEVELS: readonly ThinkingLevel[] = ['low', 'medium', 'high'];
 const SILENT_MENU_ATTR = 'data-dag-silent-model';
 const CLOAKED_BTN_ATTR = 'data-dag-cloaked-model-btn';
 const MAX_BTN_CLOAK_MS = 180;
@@ -32,27 +29,7 @@ const decorationSel =
   'mat-icon,gem-icon,google-symbols,svg,style,script,[data-mat-icon-name],[fonticon],.material-icons,.google-material-icons,.cdk-visually-hidden,.sr-only,[hidden]';
 const secondaryTextSel =
   '.sublabel,.description,.mode-subtitle,.mdc-list-item__secondary-text,.gds-body-s,.gds-label-s';
-
-function defaultTierLabel(level: ThinkingLevel): string {
-  if (level === 'low') return uiText('Low', '低');
-  if (level === 'medium') return uiText('Medium', '中');
-  return uiText('High', '高');
-}
-
-export function formatModelSummary(value: unknown): string | null {
-  if (!value || typeof value !== 'object') return null;
-  const candidate = value as Partial<Model>;
-  const label = typeof candidate.label === 'string' ? candidate.label.trim() : '';
-  if (!label) return null;
-  const explicitTier =
-    typeof candidate.thinkingLabel === 'string' ? candidate.thinkingLabel.trim() : '';
-  const level =
-    candidate.thinkingLevel && THINKING_LEVELS.includes(candidate.thinkingLevel)
-      ? candidate.thinkingLevel
-      : undefined;
-  const tierText = explicitTier || (level ? defaultTierLabel(level) : '');
-  return tierText ? `${label} · ${tierText}` : label;
-}
+const dialogSel = '[role="dialog"]:not([data-dag-ui]),[aria-modal="true"]:not([data-dag-ui])';
 
 function normalizeSpace(value: string | null | undefined): string {
   return (value ?? '')
@@ -93,6 +70,10 @@ function isLiveControlReady(el: HTMLElement | null | undefined): el is HTMLEleme
   return isRendered(el) && !isControlDisabled(el);
 }
 
+function hasBlockingDialog(): boolean {
+  return [...document.querySelectorAll<HTMLElement>(dialogSel)].some(isRendered);
+}
+
 function hasLockIcon(item: HTMLElement): boolean {
   for (const ic of item.querySelectorAll<HTMLElement>(
     'mat-icon,gem-icon,[data-mat-icon-name],[fonticon]',
@@ -111,7 +92,9 @@ function hasLockIcon(item: HTMLElement): boolean {
 }
 
 const options = (scope: ParentNode = document) =>
-  [...scope.querySelectorAll<HTMLElement>(itemSel)].filter(isRendered);
+  [...scope.querySelectorAll<HTMLElement>(itemSel)].filter(
+    (el) => isRendered(el) && !el.matches(modelSelector),
+  );
 
 export function modelOf(item: HTMLElement): Model | null {
   const rawTestId = item.dataset.testId ?? item.getAttribute('data-testid') ?? '';
@@ -211,36 +194,103 @@ function findControlledVisible(controller: HTMLElement): HTMLElement | null {
   return null;
 }
 
-function findOpenModeMenu(t: HTMLElement): HTMLElement | null {
+interface OwnedOverlays {
+  beforeMenus: Set<HTMLElement>;
+  beforeBackdrops: Set<HTMLElement>;
+  menus: Set<HTMLElement>;
+  backdrops: Set<HTMLElement>;
+}
+
+function createOwnedOverlays(): OwnedOverlays {
+  return {
+    beforeMenus: new Set(document.querySelectorAll<HTMLElement>(menuContainerSel)),
+    beforeBackdrops: new Set(document.querySelectorAll<HTMLElement>('.cdk-overlay-backdrop')),
+    menus: new Set(),
+    backdrops: new Set(),
+  };
+}
+
+function recordOverlayBackdropForMenu(
+  menuEl: HTMLElement,
+  excludedBackdrops: Set<HTMLElement>,
+  owned: OwnedOverlays,
+) {
+  const host =
+    menuEl.closest<HTMLElement>('.cdk-overlay-container > *') ??
+    menuEl.closest<HTMLElement>('.cdk-overlay-pane') ??
+    menuEl;
+  if (!host || host.querySelector(dialogSel)) return;
+  const prev = host.previousElementSibling;
+  if (
+    prev instanceof HTMLElement &&
+    prev.classList.contains('cdk-overlay-backdrop') &&
+    !excludedBackdrops.has(prev)
+  ) {
+    owned.backdrops.add(prev);
+  }
+}
+
+function registerOwnedMenu(menuEl: HTMLElement | null, owned?: OwnedOverlays): HTMLElement | null {
+  if (!menuEl || !owned) return menuEl;
+  if (!owned.beforeMenus.has(menuEl)) {
+    owned.menus.add(menuEl);
+    recordOverlayBackdropForMenu(menuEl, owned.beforeBackdrops, owned);
+  }
+  return menuEl;
+}
+
+function openViaClick(btn: HTMLElement, owned: OwnedOverlays) {
+  const preMenus = new Set(document.querySelectorAll<HTMLElement>(menuContainerSel));
+  const preBackdrops = new Set(document.querySelectorAll<HTMLElement>('.cdk-overlay-backdrop'));
+  const preDialogs = new Set(document.querySelectorAll<HTMLElement>(dialogSel));
+  btn.click();
+  const addedDialog = [...document.querySelectorAll<HTMLElement>(dialogSel)].some(
+    (d) => !preDialogs.has(d) && isRendered(d),
+  );
+  if (addedDialog) return;
+
+  for (const m of document.querySelectorAll<HTMLElement>(menuContainerSel)) {
+    if (!preMenus.has(m) && !m.closest('[data-dag-ui]')) {
+      owned.menus.add(m);
+      recordOverlayBackdropForMenu(m, preBackdrops, owned);
+    }
+  }
+  for (const bd of document.querySelectorAll<HTMLElement>('.cdk-overlay-backdrop')) {
+    if (!preBackdrops.has(bd)) owned.backdrops.add(bd);
+  }
+}
+
+function findStrictOpenModeMenu(t: HTMLElement, owned?: OwnedOverlays): HTMLElement | null {
   const controlled = findControlledVisible(t);
-  if (controlled) return controlled;
+  if (controlled) return registerOwnedMenu(controlled, owned);
 
   const visibleMenus = [...document.querySelectorAll<HTMLElement>(menuContainerSel)].filter(
-    (m) => isRendered(m) && !m.closest('[data-dag-ui]'),
+    (m) => isRendered(m) && !m.closest('[data-dag-ui]') && (!owned || !owned.beforeMenus.has(m)),
   );
   const exact = visibleMenus.filter(
     (m) =>
       m.getAttribute('data-test-id') === 'gem-mode-menu' ||
       m.getAttribute('data-testid') === 'gem-mode-menu',
   );
-  if (exact.length === 1) return exact[0]!;
+  if (exact.length === 1) return registerOwnedMenu(exact[0]!, owned);
 
   const withModels = visibleMenus.filter((m) => options(m).length > 0);
-  if (withModels.length === 1) return withModels[0]!;
-  if (
-    visibleMenus.length === 1 &&
-    (t.getAttribute('aria-expanded') === 'true' ||
-      Boolean(document.querySelector('.cdk-overlay-backdrop.cdk-overlay-backdrop-showing')))
-  ) {
-    return visibleMenus[0]!;
+  if (withModels.length === 1) return registerOwnedMenu(withModels[0]!, owned);
+  return null;
+}
+
+function findOpenModeMenu(t: HTMLElement, owned?: OwnedOverlays): HTMLElement | null {
+  const strict = findStrictOpenModeMenu(t, owned);
+  if (strict) return strict;
+  if (owned) {
+    const tracked = [...owned.menus].filter(isRendered);
+    if (tracked.length === 1) return tracked[0]!;
   }
   return null;
 }
 
-function isMenuOpen(t: HTMLElement): boolean {
-  return Boolean(
-    findOpenModeMenu(t) || options().length > 0 || t.getAttribute('aria-expanded') === 'true',
-  );
+function isMenuOpen(t: HTMLElement, owned?: OwnedOverlays): boolean {
+  return Boolean(findOpenModeMenu(t, owned) || options().length > 0);
 }
 
 function getLeafMenuControls(menu: HTMLElement): HTMLElement[] {
@@ -359,23 +409,41 @@ function findThinkingSubmenuTrigger(menu: HTMLElement | null): HTMLElement | nul
 function findThinkingSubmenu(
   mainMenu: HTMLElement | null,
   subTrigger: HTMLElement | null,
+  owned?: OwnedOverlays,
 ): HTMLElement | null {
   if (!subTrigger) return null;
   const controlled = findControlledVisible(subTrigger);
-  if (controlled && controlled !== mainMenu) return controlled;
+  if (controlled && controlled !== mainMenu) return registerOwnedMenu(controlled, owned);
 
   const trigId = subTrigger.id;
   const menus = [...document.querySelectorAll<HTMLElement>(menuContainerSel)].filter(
-    (m) => isRendered(m) && m !== mainMenu && (!mainMenu || !m.contains(mainMenu)),
+    (m) =>
+      isRendered(m) &&
+      m !== mainMenu &&
+      (!mainMenu || !m.contains(mainMenu)) &&
+      (!owned || !owned.beforeMenus.has(m)),
   );
   if (trigId) {
     const labelled = menus.filter((m) =>
       (m.getAttribute('aria-labelledby') ?? '').split(/\s+/).includes(trigId),
     );
-    if (labelled.length === 1) return labelled[0]!;
+    if (labelled.length === 1) return registerOwnedMenu(labelled[0]!, owned);
   }
   const withLevels = menus.filter((m) => findThinkingGroup(m) !== null);
-  return withLevels.length === 1 ? withLevels[0]! : null;
+  return withLevels.length === 1 ? registerOwnedMenu(withLevels[0]!, owned) : null;
+}
+
+function hasUnrelatedOpenOverlay(owned: OwnedOverlays): boolean {
+  if (hasBlockingDialog()) return true;
+  for (const bd of document.querySelectorAll<HTMLElement>(
+    '.cdk-overlay-backdrop.cdk-overlay-backdrop-showing',
+  )) {
+    if (!owned.backdrops.has(bd)) return true;
+  }
+  for (const m of document.querySelectorAll<HTMLElement>(menuContainerSel)) {
+    if (isRendered(m) && !m.closest('[data-dag-ui]') && !owned.menus.has(m)) return true;
+  }
+  return false;
 }
 
 function isEditorTypingKey(e: KeyboardEvent): boolean {
@@ -494,58 +562,48 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
     return scoped.length === 1 ? scoped[0]! : all[0]!;
   }
 
-  async function closeMenu(t: HTMLElement, submenu?: HTMLElement | null) {
-    const activeMenu = findOpenModeMenu(t);
-    const liveSub =
-      (submenu && isRendered(submenu) ? submenu : null) ??
-      findThinkingSubmenu(activeMenu, findThinkingSubmenuTrigger(activeMenu));
-    if (liveSub && isRendered(liveSub)) {
-      liveSub.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: 'Escape',
-          code: 'Escape',
-          keyCode: 27,
-          which: 27,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-      await Promise.resolve();
+  async function closeOwnedMenus(t: HTMLElement, owned: OwnedOverlays) {
+    // Re-discover the mode menu if it mounted asynchronously after openViaClick before closing.
+    findStrictOpenModeMenu(t, owned);
+    const anyOwnedMenuOpen = () => [...owned.menus].some(isRendered) || options().length > 0;
+    if (!anyOwnedMenuOpen()) return;
+
+    // 1. Click ONLY backdrops strictly owned by our mode menu / thinking submenu (innermost first),
+    // never a backdrop belonging to another Gemini dialog, popover, or menu.
+    for (const bd of [...owned.backdrops].reverse()) {
+      if (!anyOwnedMenuOpen()) break;
+      if (bd.isConnected) {
+        bd.click();
+        await Promise.resolve();
+      }
     }
-    const stillOpen = () =>
-      isMenuOpen(t) ||
-      Boolean(liveSub && isRendered(liveSub)) ||
-      Boolean(document.querySelector('.cdk-overlay-backdrop.cdk-overlay-backdrop-showing'));
-    if (!stillOpen()) return;
-    for (const backdrop of [
-      ...document.querySelectorAll<HTMLElement>(
-        '.cdk-overlay-backdrop.cdk-overlay-backdrop-showing',
-      ),
-    ].reverse()) {
-      if (!stillOpen()) break;
-      backdrop.click();
-      await Promise.resolve();
-    }
-    if (!stillOpen()) return;
-    const menu = findOpenModeMenu(t);
-    if (menu) {
+    if (!anyOwnedMenuOpen()) return;
+
+    // 2. Dispatch Escape directly to remaining owned menus (non-bubbling when another Gemini overlay
+    // is open so CDK's document-level Escape dispatcher never closes an unrelated top overlay).
+    const otherOverlayOpen = hasUnrelatedOpenOverlay(owned);
+    for (const menu of [...owned.menus].filter(isRendered).reverse()) {
       menu.dispatchEvent(
         new KeyboardEvent('keydown', {
           key: 'Escape',
           code: 'Escape',
           keyCode: 27,
           which: 27,
-          bubbles: true,
+          bubbles: !otherOverlayOpen,
           cancelable: true,
         }),
       );
       await Promise.resolve();
     }
-    if (isMenuOpen(t)) t.click();
+    if (!anyOwnedMenuOpen()) return;
+
+    // 3. Fallback toggle on the switcher button itself when our mode menu is still open.
+    if (isLiveControlReady(t)) t.click();
   }
 
   async function resolveOpenThinkingGroup(
     t: HTMLElement,
+    owned: OwnedOverlays,
     appearMs = 150,
     submenuMs = 750,
   ): Promise<{ group: ThinkingGroup; submenu: HTMLElement | null } | null> {
@@ -553,7 +611,7 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
     let mainMenu: HTMLElement | null = null;
     try {
       const entry = await waitFor(() => {
-        const liveMain = findOpenModeMenu(t);
+        const liveMain = findOpenModeMenu(t, owned);
         const inline = findThinkingGroup(liveMain);
         if (inline) return { kind: 'inline' as const, group: inline };
         const trig = findThinkingSubmenuTrigger(liveMain);
@@ -569,17 +627,17 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
       return null;
     }
 
-    const existingSub = findThinkingSubmenu(mainMenu, subTrigger);
+    const existingSub = findThinkingSubmenu(mainMenu, subTrigger, owned);
     const existingGroup = findThinkingGroup(existingSub);
     if (existingGroup) return { group: existingGroup, submenu: existingSub };
 
-    subTrigger.click();
+    openViaClick(subTrigger, owned);
     let hovered = false;
     try {
       return await waitFor(() => {
-        const liveMain = findOpenModeMenu(t) ?? mainMenu;
+        const liveMain = findOpenModeMenu(t, owned) ?? mainMenu;
         const liveTrig = findThinkingSubmenuTrigger(liveMain) ?? subTrigger;
-        const sub = findThinkingSubmenu(liveMain, liveTrig);
+        const sub = findThinkingSubmenu(liveMain, liveTrig, owned);
         const grp = findThinkingGroup(sub) ?? findThinkingGroup(liveMain);
         if (grp) return { group: grp, submenu: sub };
         if (!hovered && liveTrig.getAttribute('aria-expanded') !== 'true') {
@@ -602,7 +660,7 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
   }
 
   function restoreEditorFocus() {
-    if (userTouchedMenu || document.hidden || !document.hasFocus()) return;
+    if (userTouchedMenu || hasBlockingDialog() || document.hidden || !document.hasFocus()) return;
     const ed = editor();
     if (!isLiveControlReady(ed)) return;
     const active = document.activeElement;
@@ -669,16 +727,16 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
       );
     generation++;
     manual = true;
-    const owned = !isMenuOpen(t);
-    const closedSnap = owned ? readTriggerSnapshot(t) : null;
-    let openedSubmenu: HTMLElement | null = null;
-    if (owned) {
+    const ownedOverlays = createOwnedOverlays();
+    const shouldOpen = !isMenuOpen(t);
+    const closedSnap = shouldOpen ? readTriggerSnapshot(t) : null;
+    if (shouldOpen) {
       enterSilentMode(false);
-      t.click();
+      openViaClick(t, ownedOverlays);
     }
     try {
       const item = await waitFor(() => {
-        const menu = findOpenModeMenu(t);
+        const menu = findOpenModeMenu(t, ownedOverlays);
         return selected(menu ? options(menu) : options());
       });
       const base = modelOf(item);
@@ -687,9 +745,8 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
 
       let thinkingLevel: ThinkingLevel | undefined;
       let thinkingLabel: string | undefined;
-      const tierInfo = await resolveOpenThinkingGroup(t, 150, 450);
+      const tierInfo = await resolveOpenThinkingGroup(t, ownedOverlays, 150, 450);
       if (tierInfo) {
-        openedSubmenu = tierInfo.submenu;
         for (const [lvl, el] of tierInfo.group.byLevel) {
           if (isItemSelected(el)) {
             thinkingLevel = lvl;
@@ -699,9 +756,8 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
         }
       }
 
-      if (owned) await closeMenu(t, openedSubmenu);
-      openedSubmenu = null;
-      const snap = closedSnap ?? (owned ? readTriggerSnapshot(trigger() ?? t) : null);
+      if (shouldOpen) await closeOwnedMenus(t, ownedOverlays);
+      const snap = closedSnap ?? (shouldOpen ? readTriggerSnapshot(trigger() ?? t) : null);
 
       const saved: Model = {
         ...base,
@@ -721,7 +777,7 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
       notice(uiText('Preferred model set to ', '常用模型已设为 ') + summary);
       return summary;
     } finally {
-      if (owned) await closeMenu(t, openedSubmenu);
+      if (shouldOpen) await closeOwnedMenus(t, ownedOverlays);
       clearSilentMode();
     }
   }
@@ -732,19 +788,18 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
       stamp = scope(),
       readRev = cacheRev;
     const valid = () =>
-      !signal.aborted && generation === gen && scope() === stamp && !manual && newChat();
+      !signal.aborted &&
+      generation === gen &&
+      scope() === stamp &&
+      !manual &&
+      newChat() &&
+      !hasBlockingDialog();
 
     const m = preloaded ?? ((await chrome.storage.local.get(key))[key] as Model | undefined);
     if (cacheRev === readRev && cachedAccount === acct && cachedModel === undefined) {
       cachedModel = m && typeof m.id === 'string' ? m : null;
     }
-    if (
-      !m ||
-      !valid() ||
-      isMenuOpen(t) ||
-      document.querySelector('[role="dialog"],[aria-modal="true"]') ||
-      textOf(editor() ?? document.createElement('div'))
-    ) {
+    if (!m || !valid() || isMenuOpen(t) || textOf(editor() ?? document.createElement('div'))) {
       clearSilentMode();
       return;
     }
@@ -756,13 +811,13 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
     }
 
     const hadFocus = captureEditorFocus();
+    const ownedOverlays = createOwnedOverlays();
     enterSilentMode(true);
-    let owned = false;
-    let openedSubmenu: HTMLElement | null = null;
+    let openedByUs = false;
 
     const currentModelItems = () => {
       const btn = liveTrigger();
-      const menu = findOpenModeMenu(btn);
+      const menu = findOpenModeMenu(btn, ownedOverlays);
       return menu ? options(menu) : options();
     };
 
@@ -774,8 +829,8 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
     };
 
     try {
-      liveTrigger().click();
-      owned = true;
+      openViaClick(liveTrigger(), ownedOverlays);
+      openedByUs = true;
       const items = await waitFor(() => {
         if (!valid()) return [];
         const list = currentModelItems();
@@ -793,7 +848,10 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
       if (selected(items) !== item) {
         item.click();
         await waitFor(
-          () => !valid() || !isMenuOpen(liveTrigger()) || selected(currentModelItems()) === item,
+          () =>
+            !valid() ||
+            !isMenuOpen(liveTrigger(), ownedOverlays) ||
+            selected(currentModelItems()) === item,
         );
         if (!valid()) return;
 
@@ -803,7 +861,9 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
         const triggerConfirmed =
           !m.thinkingLevel && canSkipViaTrigger(liveTrigger(), { ...m, id: targetId });
         if (!triggerConfirmed) {
-          if (!isMenuOpen(liveTrigger())) liveTrigger().click();
+          if (!isMenuOpen(liveTrigger(), ownedOverlays)) {
+            openViaClick(liveTrigger(), ownedOverlays);
+          }
           const result = await waitFor(() => (!valid() ? item : selected(currentModelItems())));
           if (!valid()) return;
           if (modelOf(result)?.id !== targetId) {
@@ -816,11 +876,12 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
       }
 
       if (m.thinkingLevel && valid()) {
-        if (!isMenuOpen(liveTrigger())) liveTrigger().click();
-        const tierInfo = await resolveOpenThinkingGroup(liveTrigger());
+        if (!isMenuOpen(liveTrigger(), ownedOverlays)) {
+          openViaClick(liveTrigger(), ownedOverlays);
+        }
+        const tierInfo = await resolveOpenThinkingGroup(liveTrigger(), ownedOverlays);
         if (!valid()) return;
         if (tierInfo) {
-          openedSubmenu = tierInfo.submenu;
           const tierItem = tierInfo.group.byLevel.get(m.thinkingLevel);
           if (!isLiveControlReady(tierItem)) {
             notice(uiText('Preferred thinking level unavailable', '常用思考档位当前不可用'));
@@ -831,10 +892,13 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
             await waitFor(() => {
               if (!valid()) return true;
               const btn = liveTrigger();
-              if (!isMenuOpen(btn)) return true;
-              const liveMenu = findOpenModeMenu(btn);
-              const liveSub = findThinkingSubmenu(liveMenu, findThinkingSubmenuTrigger(liveMenu));
-              openedSubmenu = liveSub;
+              if (!isMenuOpen(btn, ownedOverlays)) return true;
+              const liveMenu = findOpenModeMenu(btn, ownedOverlays);
+              const liveSub = findThinkingSubmenu(
+                liveMenu,
+                findThinkingSubmenuTrigger(liveMenu),
+                ownedOverlays,
+              );
               const liveGroup = findThinkingGroup(liveSub) ?? findThinkingGroup(liveMenu);
               const liveItem = liveGroup?.byLevel.get(m.thinkingLevel!);
               return Boolean(liveItem && isItemSelected(liveItem));
@@ -848,8 +912,8 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
           uiText('Could not confirm the model selected in Gemini', '未能确认 Gemini 的模型选择'),
         );
     } finally {
-      if (owned && !userTouchedMenu && !signal.aborted) {
-        await closeMenu(liveTrigger(), openedSubmenu);
+      if (openedByUs && !userTouchedMenu && !signal.aborted) {
+        await closeOwnedMenus(liveTrigger(), ownedOverlays);
       }
       clearSilentMode();
       if (hadFocus) restoreEditorFocus();
@@ -880,12 +944,7 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
       tried = true;
       return;
     }
-    if (
-      cachedModel &&
-      !isMenuOpen(t) &&
-      !document.querySelector('[role="dialog"],[aria-modal="true"]') &&
-      !textOf(editor()!)
-    ) {
+    if (cachedModel && !isMenuOpen(t) && !hasBlockingDialog() && !textOf(editor()!)) {
       // Pre-paint cloak when cachedModel is already warm in memory so the wrong default model
       // name never flashes for even a single frame.
       enterSilentMode(true);

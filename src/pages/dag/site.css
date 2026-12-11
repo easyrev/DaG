@@ -1,158 +1,152 @@
-/* DaG page styling for formulas, diagrams, and layout variables. */
-
 :root {
-  --dag-width: 920px;
   --dag-body: 16px;
-  --dag-line: 1.72;
-  --dag-heading: 1;
+  --dag-heading: 1.25;
 }
 
+/* Gemini has shipped both Angular Markdown nodes and React turn sections. */
 :is(
-  user-query,
-  model-response,
-  .conversation-container,
-  [data-message-author-role],
-  section[data-test-id='user-query'],
-  section[data-test-id='model-response']
-) {
-  max-width: min(100%, var(--dag-width)) !important;
-  margin-inline: auto;
-}
-
-:is(
+  message-content,
+  .markdown-main-panel,
   model-response .markdown,
-  model-response message-content,
-  [data-message-author-role='assistant'],
   section[data-test-id='model-response']
 ) {
   font-size: var(--dag-body) !important;
-  line-height: var(--dag-line) !important;
+
+  :is(p, li, blockquote, td, th) {
+    font-size: var(--dag-body) !important;
+    line-height: var(--dag-line, 1.6) !important;
+  }
+
+  :is(h1, h2, h3, h4, h5, h6) {
+    --dag-level: 0;
+    font-size: calc(var(--dag-body) * (1 + (var(--dag-heading) - 1) * var(--dag-level))) !important;
+    font-weight: 650 !important;
+    line-height: 1.35 !important;
+    margin-block: 1.05em 0.35em !important;
+  }
+  h1 {
+    --dag-level: 1;
+  }
+  h2 {
+    --dag-level: 0.65;
+  }
+  h3 {
+    --dag-level: 0.35;
+  }
+  :is(h1, h2, h3, h4, h5, h6) :is(span, strong, b) {
+    font-size: inherit !important;
+  }
 }
 
-:is(model-response .markdown, model-response message-content) h1 {
-  font-size: calc(var(--dag-body) * 1.72 * var(--dag-heading)) !important;
+/* Reset inherited task typography inside code blocks and timestamps without ancestor walks. */
+:where(pre, code, time) {
+  --dag-task-font: initial;
 }
 
-:is(model-response .markdown, model-response message-content) h2 {
-  font-size: calc(var(--dag-body) * 1.42 * var(--dag-heading)) !important;
+/* Task, Remy, and Thinking workflow traces scale harmoniously with reading typography. */
+:is(
+  remy-processing-state,
+  remy-goal-status-footer,
+  .remy-scheduled-task-confirmation-card-container,
+  spark-thinking-steps,
+  thinking-panel,
+  model-thoughts,
+  thinking-overlay,
+  .thoughts-container,
+  .thoughts-content,
+  [data-test-id*='thought'],
+  [data-testid*='thought'],
+  [data-test-id*='thinking'],
+  [data-testid*='thinking'],
+  [data-test-id*='processing'],
+  [data-testid*='processing']
+),
+[data-chat-scrollport]
+  article
+  :is(section[data-test-id='user-query'], section[data-test-id='model-response'])
+  ~ :not(section[data-test-id='user-query'], section[data-test-id='model-response'], [data-dag-ui]),
+[data-chat-scrollport]
+  article
+  :is(div, section, details, aside):not(
+    section[data-test-id='user-query'],
+    section[data-test-id='model-response'],
+    [data-dag-ui]
+  ):has(~ section[data-test-id='user-query'], ~ section[data-test-id='model-response']),
+[data-chat-scrollport]
+  article:not(:has(section[data-test-id='user-query'], section[data-test-id='model-response'])),
+section[data-test-id='model-response']
+  :is(details, [role='region']):not(:has([data-inline-copy-host], pre, code)) {
+  --dag-task-font: max(12px, calc(var(--dag-body, 16px) * 0.92));
+  font-size: var(--dag-task-font) !important;
+  line-height: var(--dag-line, 1.5) !important;
 }
 
-:is(model-response .markdown, model-response message-content) h3 {
-  font-size: calc(var(--dag-body) * 1.2 * var(--dag-heading)) !important;
+/* The inherited property identifies task text even when Gemini streams in new steps. */
+@container style(--dag-task-font) {
+  /* Task text also occurs inside Markdown, which has its own important typography. */
+  @layer dag-task-text {
+    p,
+    li,
+    span,
+    div,
+    summary,
+    button {
+      font-size: var(--dag-task-font) !important;
+      line-height: var(--dag-line, 1.5) !important;
+    }
+  }
 }
 
-html[data-dag-formula-off] :is(.math-inline, .math-block, .math-display, [data-math]) .katex,
-html[data-dag-formula-off] mjx-container {
-  display: none !important;
+.query-text-line,
+[data-testid='user-prompt-content'] > p {
+  font-size: var(--dag-body) !important;
 }
 
-.dag-raw-math {
-  display: none;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.92em;
-  background: rgba(127, 127, 127, 0.12);
-  border-radius: 6px;
-  padding: 1px 6px;
-}
-
-.dag-raw-math-block {
-  display: none;
-  white-space: pre-wrap;
-  padding: 10px 12px;
-  margin: 8px 0;
-}
-
-html[data-dag-formula-off] .dag-raw-math {
-  display: inline;
-}
-
-html[data-dag-formula-off] .dag-raw-math-block {
-  display: block;
-}
-
-[data-dag-mermaid-hidden] {
-  display: none !important;
+::highlight(dag-jump) {
+  background-color: light-dark(rgb(26 115 232 / 20%), rgb(138 180 248 / 28%));
+  color: inherit;
 }
 
 [data-dag-source-hidden] {
   display: none !important;
 }
 
-/* Native formula copy feedback — subtle highlight without layout shift */
-:is(.math-inline, .math-block, .math-display, [data-math]):has(.katex) {
-  cursor: copy;
-  border-radius: 5px;
+:is(
+  user-query,
+  section[data-test-id='user-query'],
+  [data-message-author-role='user'],
+  article[data-author='user']
+) {
+  scroll-margin-block-start: 72px;
+}
+
+/* Click-to-copy math formulas */
+:root:not([data-dag-formula-off])
+  :is(.math-inline, .math-block, .math-display, [data-math]):not([data-dag-formula-ignored]) {
+  cursor: pointer;
+  border-radius: 6px;
   transition:
     background-color 140ms ease,
     box-shadow 140ms ease;
 }
 
-.math-inline:has(.katex) {
-  padding-inline: 2px;
-  margin-inline: -2px;
+:root:not([data-dag-formula-off])
+  :is(.math-inline, .math-block, .math-display, [data-math]):not([data-dag-formula-ignored]):hover {
+  background-color: light-dark(rgb(26 115 232 / 8%), rgb(138 180 248 / 12%));
+  box-shadow: 0 0 0 1px light-dark(rgb(26 115 232 / 22%), rgb(138 180 248 / 28%));
 }
 
-:is(.math-block, .math-display):has(.katex) {
-  border-radius: 8px;
-}
-
-:is(.math-inline, .math-block, .math-display, [data-math]):has(.katex):hover {
-  background-color: rgba(253, 194, 39, 0.14);
-  box-shadow: 0 0 0 1px rgba(253, 194, 39, 0.3);
-}
-
-:is(.math-inline, .math-block, .math-display, [data-math])[data-dag-formula-copied] {
-  background-color: rgba(24, 128, 80, 0.16) !important;
-  box-shadow: 0 0 0 1px rgba(24, 128, 80, 0.38) !important;
-}
-
-/* Fallback when host marks `.katex` directly without `.math-inline`/`.math-block` wrapper */
-:not(:is(.math-inline, .math-block, .math-display, [data-math])) > .katex {
-  cursor: copy;
-  border-radius: 5px;
+:root:not([data-dag-formula-off]) .katex:not([data-dag-formula-ignored]) {
+  cursor: pointer;
+  border-radius: 4px;
   transition:
     background-color 140ms ease,
     box-shadow 140ms ease;
 }
 
-:not(:is(.math-inline, .math-block, .math-display, [data-math])) > .katex:hover {
-  background-color: rgba(253, 194, 39, 0.14);
-  box-shadow: 0 0 0 1px rgba(253, 194, 39, 0.3);
-}
-
-.katex[data-dag-formula-copied] {
-  background-color: rgba(24, 128, 80, 0.16) !important;
-  box-shadow: 0 0 0 1px rgba(24, 128, 80, 0.38) !important;
-}
-
-/* Standalone fallback spans added by DaG for unwrapped text formulas */
-.dag-katex-fallback {
-  cursor: copy;
-  border-radius: 5px;
-  padding-inline: 2px;
-  margin-inline: -2px;
-  transition:
-    background-color 140ms ease,
-    box-shadow 140ms ease;
-}
-
-.dag-katex-fallback-block {
-  display: block;
-  text-align: center;
-  padding: 6px 10px;
-  margin: 8px 0;
-  border-radius: 8px;
-  overflow-x: auto;
-}
-
-.dag-katex-fallback:hover {
-  background-color: rgba(253, 194, 39, 0.14);
-  box-shadow: 0 0 0 1px rgba(253, 194, 39, 0.3);
-}
-
-.dag-katex-fallback[data-dag-formula-copied] {
-  background-color: rgba(24, 128, 80, 0.16) !important;
-  box-shadow: 0 0 0 1px rgba(24, 128, 80, 0.38) !important;
+:root:not([data-dag-formula-off]) .katex:not([data-dag-formula-ignored]):hover {
+  background-color: light-dark(rgb(26 115 232 / 8%), rgb(138 180 248 / 12%));
+  box-shadow: 0 0 0 1px light-dark(rgb(26 115 232 / 22%), rgb(138 180 248 / 28%));
 }
 
 :is(.math-inline, .math-block, .math-display, [data-math]) .katex:hover,
@@ -172,9 +166,8 @@ html[data-dag-formula-off] .dag-raw-math-block {
 }
 
 /* Silent model & thinking-tier restoration: keep layout boxes measurable while suppressing menu flash. */
-:root[data-dag-silent-model]
+:root[data-dag-silent-model]:not(:has([role='dialog'], [aria-modal='true']))
   :is(
-    .cdk-overlay-container,
     .cdk-overlay-backdrop,
     .cdk-overlay-pane,
     [data-test-id='gem-mode-menu'],
@@ -188,7 +181,7 @@ html[data-dag-formula-off] .dag-raw-math-block {
   animation: none !important;
 }
 
-:root[data-dag-silent-model]
+:root[data-dag-silent-model]:not(:has([role='dialog'], [aria-modal='true']))
   :is(
     .cdk-overlay-container *,
     [data-test-id='gem-mode-menu'] *,

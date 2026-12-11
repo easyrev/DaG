@@ -7,7 +7,7 @@ import {
 } from '../feature-flags';
 import { languageKey } from '../language-setting';
 import { languagePreference, setLanguagePreference, uiLanguage } from '../locale';
-import { formatModelSummary } from '../model';
+import { formatModelSummary } from '../model-pref';
 import { readingControls, readingSettings, readingValue, type ReadingSetting } from '../reading';
 import { inspectActiveTab } from '../runtime';
 import type { LangPref, ReadingPresetId, StatusNotice, UiLang } from './i18n';
