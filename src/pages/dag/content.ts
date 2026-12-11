@@ -8,8 +8,9 @@ import { draftRecovery } from './draft-recovery';
 import { watchDrafts } from './drafts';
 import { featureDefaults, featureKeys, resolveFeatureFlag, type FeatureKey } from './feature-flags';
 import { watchFormulas } from './formula';
-import { chatPage, sharedPage, turns } from './gemini';
+import { chatPage, newChat, sharedPage, turns } from './gemini';
 import { manageModel } from './model';
+import { formatModelSummary } from './model-pref';
 import { usagePanel } from './quota';
 import { watchReading } from './reading';
 import { createSidebar } from './sidebar';
@@ -158,6 +159,12 @@ function sync() {
   }
 }
 
+function syncModelImmediate() {
+  if (!signal.aborted && prefsReady && !sharedPage() && newChat()) {
+    model.syncImmediate();
+  }
+}
+
 function schedule(forceFull = false) {
   if (forceFull) structuralDirty = true;
   if (!scheduled && !signal.aborted) scheduled = window.setTimeout(sync, 110);
@@ -200,7 +207,10 @@ const observer = new MutationObserver((records) => {
       dirtyStreamingTurn = null;
     }
   }
-  if (hostChanged) schedule();
+  if (hostChanged) {
+    syncModelImmediate();
+    schedule();
+  }
 });
 
 observer.observe(document.body, {
@@ -250,9 +260,13 @@ themeObserver.observe(document.documentElement, {
   attributeFilter: ['data-theme', 'class'],
 });
 matchMedia('(prefers-color-scheme:dark)').addEventListener('change', syncTheme, { signal });
-window.addEventListener('popstate', () => schedule(true), { signal });
-window.addEventListener('pageshow', () => schedule(true), { signal });
-window.navigation?.addEventListener('currententrychange', () => schedule(true), { signal });
+const onRouteChange = () => {
+  syncModelImmediate();
+  schedule(true);
+};
+window.addEventListener('popstate', onRouteChange, { signal });
+window.addEventListener('pageshow', onRouteChange, { signal });
+window.navigation?.addEventListener('currententrychange', onRouteChange, { signal });
 
 function applyLanguage(value: unknown) {
   const previous = uiLanguage();
@@ -304,8 +318,8 @@ const actions: Record<string, () => unknown> = {
     let preferredModel: string | null = null;
     if (acct) {
       const key = acct + ':model';
-      const saved = (await chrome.storage.local.get(key))[key] as { label?: string } | undefined;
-      preferredModel = typeof saved?.label === 'string' && saved.label ? saved.label : null;
+      const saved = (await chrome.storage.local.get(key))[key];
+      preferredModel = formatModelSummary(saved);
     }
     return {
       account: accountEmail(document),

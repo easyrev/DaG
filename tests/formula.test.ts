@@ -121,3 +121,12 @@ flowchart LR
     stopDiagrams();
   });
 });
+it('keeps rendered KaTeX formulas visible in site.css when click-to-copy is turned off', async () => {
+  const fsId = 'node:' + 'fs';
+  const { readFileSync } = (await import(/* @vite-ignore */ fsId)) as {
+    readFileSync: (path: string, encoding: string) => string;
+  };
+  const siteCss = readFileSync('src/pages/dag/site.css', 'utf8');
+  expect(siteCss).not.toMatch(/data-dag-formula-off[\s\S]{0,120}display:\s*none/);
+  expect(siteCss).toContain(':root:not([data-dag-formula-off])');
+});
