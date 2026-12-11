@@ -1372,3 +1372,315 @@ it('mounts compact folder toggle in collapsed rail without flashing expanded tre
     vi.useRealTimers();
   }
 });
+it('remembers and seamlessly restores model + inline thinking tier with zero-open fast path and focus preservation', async () => {
+  const { manageModel } = await import('../src/pages/dag/model');
+  document.body.innerHTML =
+    '<a data-test-id="new-chat-button" href="/app">New chat</a>' +
+    '<button data-test-id="bard-mode-menu-button"></button>' +
+    '<div class="ql-editor" contenteditable="true"></div>';
+
+  const trigger = document.querySelector<HTMLButtonElement>(
+    '[data-test-id="bard-mode-menu-button"]',
+  )!;
+  const promptEditor = document.querySelector<HTMLElement>('.ql-editor')!;
+  const newChatBtn = document.querySelector<HTMLAnchorElement>('[data-test-id="new-chat-button"]')!;
+
+  let activeModel: 'hydrogen' | 'carbon' = 'carbon';
+  let activeTier: 'low' | 'medium' | 'high' = 'high';
+  let opens = 0;
+  const silentSnapshots: boolean[] = [];
+  const cloakSnapshots: boolean[] = [];
+
+  const tierNames = { low: '低', medium: '中', high: '高' } as const;
+  const syncTriggerDom = () => {
+    const name = activeModel === 'carbon' ? 'Carbon' : 'Hydrogen';
+    const badge =
+      activeTier === 'low'
+        ? ''
+        : `<span class="picker-secondary-text">${tierNames[activeTier]}</span>`;
+    trigger.innerHTML = `<span class="picker-label">${name}</span>${badge}<mat-icon>keyboard_arrow_down</mat-icon>`;
+  };
+  syncTriggerDom();
+
+  trigger.onclick = () => {
+    trigger.focus();
+    const existing = document.querySelector('[data-test-id="gem-mode-menu"]');
+    if (existing) {
+      existing.remove();
+      return;
+    }
+    opens++;
+    silentSnapshots.push(document.documentElement.hasAttribute('data-dag-silent-model'));
+    cloakSnapshots.push(document.documentElement.hasAttribute('data-dag-cloaked-model-btn'));
+
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    menu.dataset.testId = 'gem-mode-menu';
+
+    for (const [id, desc, ver] of [
+      ['hydrogen', '日常帮助', '4 Hydrogen'],
+      ['carbon', '高难任务', '4 Carbon'],
+    ] as const) {
+      const row = document.createElement('button');
+      row.setAttribute('role', 'menuitemradio');
+      row.dataset.modeId = id;
+      row.setAttribute('aria-checked', String(activeModel === id));
+      row.innerHTML = `<span class="label">${desc}</span><span class="sublabel">${ver}</span>`;
+      row.onclick = () => {
+        activeModel = id;
+        // Switching models in Gemini Web resets thinking tier to Low and closes the menu.
+        activeTier = 'low';
+        syncTriggerDom();
+        menu.remove();
+      };
+      menu.append(row);
+    }
+
+    const sep = document.createElement('hr');
+    sep.setAttribute('role', 'separator');
+    menu.append(sep);
+
+    for (const lvl of ['low', 'medium', 'high'] as const) {
+      const tierBtn = document.createElement('button');
+      tierBtn.setAttribute('role', 'menuitemradio');
+      tierBtn.setAttribute('aria-checked', String(activeTier === lvl));
+      tierBtn.innerHTML = `<span class="label">${tierNames[lvl]}</span>`;
+      tierBtn.onclick = () => {
+        activeTier = lvl;
+        syncTriggerDom();
+        menu.remove();
+      };
+      menu.append(tierBtn);
+    }
+
+    document.body.append(menu);
+  };
+
+  const m = manageModel(() => 'dag:acct:a', controller.signal);
+  const summary = await m.remember();
+  expect(summary).toBe('4 Carbon · 高');
+  expect(store['dag:acct:a:model']).toEqual({
+    id: 'carbon',
+    label: '4 Carbon',
+    thinkingLevel: 'high',
+    thinkingLabel: '高',
+    triggerPrimary: 'Carbon',
+    triggerBadge: '高',
+  });
+  expect(document.querySelector('[data-test-id="gem-mode-menu"]')).toBeNull();
+  expect(document.documentElement.hasAttribute('data-dag-silent-model')).toBe(false);
+
+  // Simulate clicking New Chat where Gemini resets to default 4 Hydrogen + Low while editor is focused.
+  opens = 0;
+  silentSnapshots.length = 0;
+  cloakSnapshots.length = 0;
+  activeModel = 'hydrogen';
+  activeTier = 'low';
+  syncTriggerDom();
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  promptEditor.focus();
+  newChatBtn.addEventListener('click', (e) => e.preventDefault());
+  newChatBtn.click();
+
+  m.syncImmediate();
+
+  await vi.waitFor(() => {
+    expect(activeModel).toBe('carbon');
+    expect(activeTier).toBe('high');
+  });
+  await vi.waitFor(() => {
+    expect(document.querySelector('[data-test-id="gem-mode-menu"]')).toBeNull();
+    expect(document.documentElement.hasAttribute('data-dag-silent-model')).toBe(false);
+    expect(document.documentElement.hasAttribute('data-dag-cloaked-model-btn')).toBe(false);
+  });
+
+  expect(silentSnapshots.length).toBeGreaterThan(0);
+  expect(silentSnapshots.every(Boolean)).toBe(true);
+  expect(cloakSnapshots[0]).toBe(true);
+  expect(document.activeElement).toBe(promptEditor);
+
+  // Starting another new chat when Gemini already preserves Carbon + 高 skips opening the menu altogether (0 opens).
+  const opensAfterRestore = opens;
+  newChatBtn.click();
+  m.syncImmediate();
+  await settle();
+  expect(opens).toBe(opensAfterRestore);
+});
+
+it('restores thinking tier from a nested submenu, ignores locked models, and cleans up silent menus on typing interrupt', async () => {
+  const { manageModel } = await import('../src/pages/dag/model');
+  document.body.innerHTML =
+    '<a data-test-id="new-chat-button" href="/app">New chat</a>' +
+    '<button data-test-id="bard-mode-menu-button">3.1 Pro</button>' +
+    '<div class="ql-editor" contenteditable="true"></div>';
+
+  const trigger = document.querySelector<HTMLButtonElement>(
+    '[data-test-id="bard-mode-menu-button"]',
+  )!;
+  const promptEditor = document.querySelector<HTMLElement>('.ql-editor')!;
+  const newChatBtn = document.querySelector<HTMLAnchorElement>('[data-test-id="new-chat-button"]')!;
+  newChatBtn.addEventListener('click', (e) => e.preventDefault());
+
+  let activeModel = 'pro';
+  let activeTier: 'low' | 'medium' | 'high' = 'medium';
+  let delayMenu = false;
+
+  const closeAllOverlays = () => {
+    for (const el of document.querySelectorAll('.test-overlay-el')) el.remove();
+  };
+
+  trigger.onclick = () => {
+    if (document.querySelector('#main-mode-menu')) {
+      closeAllOverlays();
+      return;
+    }
+    const mainBackdrop = document.createElement('div');
+    mainBackdrop.className = 'cdk-overlay-backdrop cdk-overlay-backdrop-showing test-overlay-el';
+    const mainMenu = document.createElement('div');
+    mainMenu.id = 'main-mode-menu';
+    mainMenu.className = 'test-overlay-el';
+    mainMenu.setAttribute('role', 'menu');
+
+    const mountItems = () => {
+      for (const [id, label, locked] of [
+        ['pro', '3.1 Pro', false],
+        ['ultra', '4 Ultra', true],
+      ] as const) {
+        const item = document.createElement('div');
+        item.setAttribute('role', 'menuitemradio');
+        item.dataset.modeId = id;
+        item.setAttribute('aria-checked', String(activeModel === id));
+        item.innerHTML = `<span class="label">${label}</span>${locked ? '<mat-icon fonticon="lock">lock</mat-icon>' : ''}`;
+        item.onclick = () => {
+          if (locked) return;
+          activeModel = id;
+          activeTier = 'low';
+          closeAllOverlays();
+        };
+        mainMenu.append(item);
+      }
+
+      const subTrig = document.createElement('button');
+      subTrig.id = 'thinking-sub-trigger';
+      subTrig.setAttribute('role', 'menuitem');
+      subTrig.setAttribute('aria-haspopup', 'menu');
+      subTrig.textContent = 'Thinking level';
+      subTrig.onclick = () => {
+        if (document.querySelector('#thinking-submenu')) return;
+        const subBackdrop = document.createElement('div');
+        subBackdrop.className = 'cdk-overlay-backdrop cdk-overlay-backdrop-showing test-overlay-el';
+        const subMenu = document.createElement('div');
+        subMenu.id = 'thinking-submenu';
+        subMenu.className = 'test-overlay-el';
+        subMenu.setAttribute('role', 'menu');
+        subMenu.setAttribute('aria-labelledby', 'thinking-sub-trigger');
+
+        for (const [lvl, txt] of [
+          ['low', 'Low'],
+          ['medium', 'Medium'],
+          ['high', 'High'],
+        ] as const) {
+          const opt = document.createElement('div');
+          opt.setAttribute('role', 'menuitemradio');
+          opt.setAttribute('aria-checked', String(activeTier === lvl));
+          opt.innerHTML = `<span class="label">${txt}</span>`;
+          opt.onclick = () => {
+            activeTier = lvl;
+            opt.setAttribute('aria-checked', 'true');
+          };
+          subMenu.append(opt);
+        }
+
+        subBackdrop.onclick = () => {
+          subMenu.remove();
+          subBackdrop.remove();
+        };
+        document.body.append(subBackdrop, subMenu);
+      };
+      mainMenu.append(subTrig);
+    };
+
+    mainBackdrop.onclick = () => {
+      mainMenu.remove();
+      mainBackdrop.remove();
+    };
+    document.body.append(mainBackdrop, mainMenu);
+    if (!delayMenu) mountItems();
+  };
+
+  const docListeners = new Map<string, EventListener[]>();
+  const origAdd = document.addEventListener.bind(document);
+  vi.spyOn(document, 'addEventListener').mockImplementation(
+    (
+      type: string,
+      fn: EventListenerOrEventListenerObject,
+      opts?: boolean | AddEventListenerOptions,
+    ) => {
+      if (typeof fn === 'function') {
+        docListeners.set(type, [...(docListeners.get(type) ?? []), fn]);
+      }
+      origAdd(type, fn, opts);
+    },
+  );
+  const fireTrusted = (type: string, raw: Event, target: EventTarget) => {
+    const proxied = new Proxy(raw, {
+      get(obj, prop) {
+        if (prop === 'isTrusted') return true;
+        if (prop === 'target') return target;
+        const val = Reflect.get(obj, prop, obj);
+        return typeof val === 'function' ? val.bind(obj) : val;
+      },
+    });
+    for (const fn of docListeners.get(type) ?? []) fn(proxied);
+  };
+
+  const m = manageModel(() => 'dag:acct:a', controller.signal);
+  const summary = await m.remember();
+  expect(summary).toBe('3.1 Pro · Medium');
+  expect(document.querySelector('.test-overlay-el')).toBeNull();
+
+  // Reset tier to low and verify restoration through nested submenu + multi-backdrop cleanup.
+  // Bare modifier key (Meta) with isTrusted=true inside focused editor must NOT abort restoration.
+  activeTier = 'low';
+  promptEditor.focus();
+  newChatBtn.click();
+  m.syncImmediate();
+  fireTrusted(
+    'keydown',
+    new KeyboardEvent('keydown', { key: 'Meta', metaKey: true }),
+    promptEditor,
+  );
+  await vi.waitFor(() => expect(activeTier).toBe('medium'));
+  await vi.waitFor(() => expect(document.querySelector('.test-overlay-el')).toBeNull());
+
+  // Locked model cannot be applied if stored manually.
+  store['dag:acct:a:model'] = { id: 'ultra', label: '4 Ultra', thinkingLevel: 'high' };
+  for (const fn of listeners) {
+    fn({ 'dag:acct:a:model': { newValue: store['dag:acct:a:model'] } }, 'local');
+  }
+  newChatBtn.click();
+  m.syncImmediate();
+  await vi.waitFor(() => expect(document.querySelector('.test-overlay-el')).toBeNull());
+  expect(activeModel).toBe('pro');
+
+  // If the user starts typing while silent menu is open awaiting items, DaG closes its silent menu without leaving it visible.
+  store['dag:acct:a:model'] = { id: 'pro', label: '3.1 Pro', thinkingLevel: 'high' };
+  for (const fn of listeners) {
+    fn({ 'dag:acct:a:model': { newValue: store['dag:acct:a:model'] } }, 'local');
+  }
+  delayMenu = true;
+  activeTier = 'low';
+  newChatBtn.click();
+  m.syncImmediate();
+  await vi.waitFor(() => expect(document.querySelector('#main-mode-menu')).toBeTruthy());
+
+  promptEditor.textContent = 'hello';
+  fireTrusted('input', new Event('input', { bubbles: true }), promptEditor);
+
+  await vi.waitFor(() => {
+    expect(document.querySelector('.test-overlay-el')).toBeNull();
+    expect(document.documentElement.hasAttribute('data-dag-silent-model')).toBe(false);
+    expect(document.documentElement.hasAttribute('data-dag-cloaked-model-btn')).toBe(false);
+  });
+  expect(activeTier).toBe('low');
+});
