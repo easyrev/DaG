@@ -371,4 +371,90 @@ describe('folder data and legacy compatibility', () => {
     expect(state.folders.find((f) => f.id === 'C')!.parentId).toBeNull();
     expect(folderTree(state).map((n) => n.folder.id)).toEqual(['A', 'B', 'C']);
   });
+
+  it('updates non-custom titles in place across route aliases without reordering or redundant bucket writes', async () => {
+    let state = applyFolderChange(prior, {
+      type: 'place',
+      folder: 'p',
+      ref: {
+        conversationId: 'c_second',
+        url: '/app/second-route',
+        title: '首条消息第一行临时标题',
+        addedAt: 200,
+      },
+    });
+    // `place` unshifts `c_second` ahead of `c_synthetic` (which has customTitle: true).
+    expect(state.folderContents.p.map((c) => c.conversationId)).toEqual([
+      'c_second',
+      'c_synthetic',
+    ]);
+
+    state = applyFolderChange(
+      state,
+      {
+        type: 'titles',
+        titles: {
+          'second-route': 'Gemini 异步生成的标题',
+          abcdef: '不应覆盖自定义标题',
+        },
+      },
+      999,
+    );
+    expect(state.folderContents.p.map((c) => c.conversationId)).toEqual([
+      'c_second',
+      'c_synthetic',
+    ]);
+    expect(state.folderContents.p[0]).toMatchObject({
+      conversationId: 'c_second',
+      title: 'Gemini 异步生成的标题',
+      updatedAt: 999,
+    });
+    expect(state.folderContents.p[1]?.title).toBe('自定标题');
+
+    const key = 'dagFolderData';
+    const stored: Record<string, unknown> = { [key]: state };
+    const set = vi.fn(async (v: object) => Object.assign(stored, v));
+    vi.stubGlobal('chrome', {
+      storage: {
+        local: {
+          get: async (k: string) => ({ [k]: stored[k] }),
+          set,
+        },
+      },
+    });
+    await transactBucket(key, undefined, {
+      type: 'titles',
+      titles: { 'second-route': 'Gemini 异步生成的标题' },
+    });
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it('extracts clean native titles and falls back to 100-char first prompt line instead of generic Gemini tab title', async () => {
+    const { currentRef, nativeTitles, pageNativeTitle } = await import('../src/pages/dag/gemini');
+    history.replaceState(null, '', '/app/react-chat');
+    document.title = 'Google Gemini';
+    const longFirstLine = 'R'.repeat(115);
+    document.body.innerHTML = `
+      <bard-sidenav>
+        <a href="/app/react-chat">New chat</a>
+        <a href="/app/decorated"><mat-icon>push_pin</mat-icon><span class="cdk-visually-hidden">Pinned</span><span>带图标的真实标题</span></a>
+      </bard-sidenav>
+      <section data-test-id="user-query">
+        <div data-testid="user-prompt-content"><p>${longFirstLine}\n第二行内容</p></div>
+      </section>
+    `;
+    expect(nativeTitles('').get('react-chat')).toBeUndefined();
+    expect(nativeTitles('').get('decorated')).toBe('带图标的真实标题');
+    expect(pageNativeTitle()).toBe('');
+    expect(currentRef('')).toMatchObject({
+      conversationId: 'react-chat',
+      url: '/app/react-chat',
+      title: 'R'.repeat(100),
+    });
+
+    document.title = 'React 对话总结标题 - Gemini';
+    expect(pageNativeTitle()).toBe('React 对话总结标题');
+    expect(currentRef('')?.title).toBe('React 对话总结标题');
+    document.title = '';
+  });
 });

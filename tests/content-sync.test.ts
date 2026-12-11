@@ -6,11 +6,12 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  document.title = '';
   document.body.replaceChildren();
   history.replaceState(null, '', '/');
 });
 
-it('skips transcript scans for typing and draft saves, but processes a turn in the same batch', async () => {
+it('skips transcript scans for typing and draft saves, but processes turn and document.title updates', async () => {
   vi.useFakeTimers();
   CSSStyleSheet.prototype.replaceSync = () => {};
   vi.stubGlobal('CSS', { highlights: new Map() });
@@ -49,6 +50,18 @@ it('skips transcript scans for typing and draft saves, but processes a turn in t
     listener({ 'dag:acct:a:draft:abcd': { newValue: { text: 'ab' } } }, 'local');
   await vi.advanceTimersByTimeAsync(250);
   expect(turns).not.toHaveBeenCalled();
+
+  // Unrelated <style> insertions in <head> do not trigger sync, whereas <title> updates do.
+  const styleEl = document.createElement('style');
+  document.head.append(styleEl);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(turns).not.toHaveBeenCalled();
+  styleEl.remove();
+
+  document.title = '更新后的原生标题 - Gemini';
+  await vi.advanceTimersByTimeAsync(250);
+  expect(turns).toHaveBeenCalledTimes(1);
+  turns.mockClear();
 
   // Mounting a stop-response button inside send-button-container must still trigger sync.
   const stopBtn = document.createElement('button');

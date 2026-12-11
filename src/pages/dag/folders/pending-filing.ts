@@ -7,10 +7,12 @@ import {
   currentId,
   currentRef,
   editor,
+  firstPromptTitle,
   nativeChats,
   newChat,
   newSelector,
   openNew,
+  pageNativeTitle,
   questionSelector,
   questionText,
   sendSelector,
@@ -23,6 +25,7 @@ export interface PendingFiling {
   scope: string;
   folder: string;
   from: string;
+  fromTitle?: string;
   known?: string[];
   sent: boolean;
   prompt?: string;
@@ -66,6 +69,7 @@ export function createPendingFilingController(opts: {
       scope: id,
       folder: folderId,
       from: currentId() ?? '',
+      fromTitle: pageNativeTitle() || undefined,
       known,
       sent: false,
       created: Date.now(),
@@ -179,17 +183,24 @@ export function createPendingFilingController(opts: {
         .catch(() => {});
     }
     if (!pending || busy || pending.scope !== getContextId() || !pending.sent) return;
-    const ref = currentRef(getScope().route);
+    const ref = currentRef(getScope().route, pending.fromTitle);
     if (!ref || ref.conversationId === pending.from) return;
     if (pending.known?.includes(ref.conversationId)) return;
     const first = document.querySelector<HTMLElement>(questionSelector);
     if (!first) return;
-    if (pending.prompt && hashString(normalizePrompt(questionText(first))) !== pending.prompt)
-      return;
+    const normalizedFirst = normalizePrompt(questionText(first));
+    if (pending.prompt && hashString(normalizedFirst) !== pending.prompt) return;
+    const promptLine = firstPromptTitle();
+    const normalizedTitle = normalizePrompt(ref.title);
+    const provisional =
+      Boolean(ref.provisionalTitle) ||
+      (Boolean(promptLine) && normalizedTitle === normalizePrompt(promptLine)) ||
+      (Boolean(normalizedFirst) && normalizedTitle === normalizedFirst);
+    const filedRef = provisional ? { ...ref, provisionalTitle: true } : ref;
     busy = true;
     const item = pending;
     const folderName = getState().folders.find((f) => f.id === item.folder)?.name ?? '';
-    void mutate({ type: 'place', folder: item.folder, ref }, item.scope)
+    void mutate({ type: 'place', folder: item.folder, ref: filedRef }, item.scope)
       .then(() => {
         if (folderName) notice(uiText(`Added to “${folderName}”`, `已加入「${folderName}」`));
         if (pending === item) return setPending(null);

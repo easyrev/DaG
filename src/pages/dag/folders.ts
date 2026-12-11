@@ -12,6 +12,7 @@ export type FolderChange =
   | { type: 'expand'; id: string; value: boolean }
   | { type: 'delete'; id: string }
   | { type: 'place'; folder: string | null; ref: ConversationReference }
+  | { type: 'titles'; titles: Record<string, string> }
   | { type: 'merge'; payload: unknown };
 
 export const FOLDER_EXPORT_FORMAT = 'dag.folders.v1';
@@ -128,6 +129,18 @@ function compareFolders(a: Folder, b: Folder) {
     (a.sortIndex ?? Infinity) - (b.sortIndex ?? Infinity) ||
     a.name.localeCompare(b.name)
   );
+}
+
+function recordSupersededTitle(
+  existing: unknown,
+  oldTitle: string | undefined,
+  newTitle: string,
+): string[] | undefined {
+  const next = (Array.isArray(existing) ? existing : []).filter(
+    (t): t is string => typeof t === 'string' && !!t && t !== newTitle && t !== oldTitle,
+  );
+  if (oldTitle && oldTitle !== newTitle) next.push(oldTitle);
+  return next.length ? next.slice(-4) : undefined;
 }
 
 export function applyFolderChange(
@@ -249,15 +262,57 @@ export function applyFolderChange(
         prior ??= refs.find(matches);
         data.folderContents[id] = refs.filter((c) => !matches(c));
       }
-      if (change.folder)
-        (data.folderContents[change.folder] ??= []).unshift({
+      if (change.folder) {
+        const nextTitle = prior?.customTitle
+          ? prior.title
+          : change.ref.title || prior?.title || uiText('Chat', '对话');
+        const placed: ConversationReference = {
           ...change.ref,
           ...prior,
           url: change.ref.url || prior?.url || '',
-          title: prior?.customTitle
-            ? prior.title
-            : change.ref.title || prior?.title || uiText('Chat', '对话'),
-        });
+          title: nextTitle,
+        };
+        if (prior?.customTitle) {
+          delete placed.provisionalTitle;
+        } else {
+          if (change.ref.title) {
+            if (change.ref.provisionalTitle) placed.provisionalTitle = true;
+            else delete placed.provisionalTitle;
+          }
+          const superseded = recordSupersededTitle(
+            prior?.supersededTitles ?? change.ref.supersededTitles,
+            prior?.title,
+            nextTitle,
+          );
+          if (superseded) placed.supersededTitles = superseded;
+          else delete placed.supersededTitles;
+        }
+        (data.folderContents[change.folder] ??= []).unshift(placed);
+      }
+      break;
+    }
+    case 'titles': {
+      for (const refs of Object.values(data.folderContents)) {
+        for (const ref of refs) {
+          if (ref.customTitle) continue;
+          let nextTitle = '';
+          for (const key of conversationKeys(ref)) {
+            const candidate = Object.hasOwn(change.titles, key) ? change.titles[key]?.trim() : '';
+            if (candidate) {
+              nextTitle = candidate;
+              break;
+            }
+          }
+          if (nextTitle && (nextTitle !== ref.title || ref.provisionalTitle)) {
+            const superseded = recordSupersededTitle(ref.supersededTitles, ref.title, nextTitle);
+            if (superseded) ref.supersededTitles = superseded;
+            else delete ref.supersededTitles;
+            ref.title = nextTitle;
+            delete ref.provisionalTitle;
+            ref.updatedAt = now;
+          }
+        }
+      }
       break;
     }
     case 'merge': {
