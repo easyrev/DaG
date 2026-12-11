@@ -26,10 +26,14 @@ import { createPendingFilingController } from './folders/pending-filing';
 import {
   currentId,
   currentRef,
+  editor,
   isPlaceholderChatTitle,
+  modelSelector,
   nativeChats,
+  newSelector,
   openChat,
   pageNativeTitle,
+  questionSelector,
   sideSelector,
   validChatUrl,
 } from './gemini';
@@ -38,6 +42,18 @@ import { attachTitleTooltip } from './title-tooltip';
 import { button, dialog, icon, menu, node, notice, run, saveFile, surface } from './ui';
 
 const scopeId = (s: Scope) => JSON.stringify([s.folder, s.personal, s.route]);
+const MAX_SIDEBAR_WIDTH = 520;
+const FALLBACK_MOUNT_DELAY_MS = 350;
+const SIDEBAR_TOGGLE_SELECTOR =
+  'button[aria-label="Open sidebar"],button[aria-label="打开侧边栏"],button[data-test-id="side-nav-menu-button"],side-nav-menu-button button,chat-app-side-nav-menu-button button';
+
+function directChildContaining(parent: Element, descendant: Element | null): Element | null {
+  let cur = descendant;
+  while (cur && cur.parentElement && cur.parentElement !== parent) {
+    cur = cur.parentElement;
+  }
+  return cur?.parentElement === parent ? cur : null;
+}
 
 export function createSidebar(
   getScope: () => Scope,
@@ -64,36 +80,219 @@ export function createSidebar(
   const observedDomTitles = new Map<string, string>();
 
   let observedNav: Element | null = null;
+  let observedContainer: Element | null = null;
   let observedNavWidth: number | undefined;
+  let observedContainerWidth: number | undefined;
+  let fallbackTimer = 0;
+  let fallbackContainer: Element | null = null;
+  let fallbackReadyContainer: Element | null = null;
+  let rememberedAnchor: Element | null = null;
+
+  function clearFallbackTimer() {
+    if (fallbackTimer) {
+      clearTimeout(fallbackTimer);
+      fallbackTimer = 0;
+    }
+    fallbackContainer = null;
+  }
+
   const resizeObserver =
     typeof ResizeObserver === 'function'
       ? new ResizeObserver((entries) => {
+          let widthChanged = false;
           for (const entry of entries) {
             if (entry.target === observedNav) {
-              observedNavWidth = entry.contentRect.width;
-              const nextNarrow = computeNarrow(observedNav);
-              if (narrow !== nextNarrow) {
-                narrow = nextNarrow;
-                render();
+              const nextWidth =
+                observedNav.getBoundingClientRect().width || entry.contentRect.width;
+              if (nextWidth !== observedNavWidth) {
+                observedNavWidth = nextWidth;
+                widthChanged = true;
+              }
+            } else if (entry.target === observedContainer) {
+              const nextWidth =
+                observedContainer.getBoundingClientRect().width || entry.contentRect.width;
+              if (nextWidth !== observedContainerWidth) {
+                observedContainerWidth = nextWidth;
+                widthChanged = true;
               }
             }
           }
+          if (widthChanged) placeSidebar(document.querySelector(sideSelector));
         })
       : null;
 
-  function bindNavResize(nav: Element | null) {
-    if (nav === observedNav) return;
-    if (observedNav) resizeObserver?.unobserve(observedNav);
-    observedNav = nav;
-    observedNavWidth = undefined;
-    if (nav) resizeObserver?.observe(nav);
+  function bindSidebarResize(nav: Element | null, container: Element | null) {
+    const distinctContainer = container && container !== nav ? container : null;
+    if (nav !== observedNav) {
+      if (observedNav) resizeObserver?.unobserve(observedNav);
+      observedNav = nav;
+      observedNavWidth = undefined;
+      if (nav) resizeObserver?.observe(nav);
+    }
+    if (distinctContainer !== observedContainer) {
+      if (observedContainer) resizeObserver?.unobserve(observedContainer);
+      observedContainer = distinctContainer;
+      observedContainerWidth = undefined;
+      if (distinctContainer) resizeObserver?.observe(distinctContainer);
+    }
   }
 
-  function computeNarrow(nav: Element | null): boolean {
+  function measureSidebarWidth(
+    nav: Element | null,
+    container: Element | null,
+    anchor: Element | null,
+  ): number {
+    const cw =
+      container && container !== nav
+        ? container.getBoundingClientRect().width || (observedContainerWidth ?? 0)
+        : 0;
+    const nw = nav ? nav.getBoundingClientRect().width || (observedNavWidth ?? 0) : 0;
+    if (cw > 0 && nw > 0) return Math.min(cw, nw);
+    if (cw > 0) return cw;
+    if (nw > 0) return nw;
+    return anchor ? anchor.getBoundingClientRect().width : 0;
+  }
+
+  function hasSidebarGeometry(
+    nav: Element | null,
+    container: Element | null,
+    anchor: Element | null,
+  ): boolean {
+    const width = measureSidebarWidth(nav, container, anchor);
+    return width > 0 && width <= MAX_SIDEBAR_WIDTH;
+  }
+
+  function computeNarrow(
+    nav: Element | null,
+    container: Element | null,
+    anchor: Element | null,
+  ): boolean {
     if (!nav) return false;
-    if (nav.matches('.collapsed') || nav.querySelector('bard-sidenav.collapsed')) return true;
-    const width = observedNavWidth ?? nav.getBoundingClientRect().width;
+    if (
+      nav.matches('.collapsed') ||
+      container?.matches('.collapsed') ||
+      nav.querySelector('bard-sidenav.collapsed,side-navigation-content.collapsed')
+    ) {
+      return true;
+    }
+    const width = measureSidebarWidth(nav, container, anchor);
     return width > 0 && width < 120;
+  }
+
+  function placeSidebar(nav: Element | null): boolean {
+    const container = nav?.querySelector('side-navigation-content') ?? nav;
+    bindSidebarResize(nav, container);
+    if (!nav || !container) {
+      clearFallbackTimer();
+      fallbackReadyContainer = null;
+      rememberedAnchor = null;
+      filedRows.sync(null);
+      s.el.remove();
+      return false;
+    }
+
+    const chats = resolveAllChatsContainer(container);
+    if (loaded === context()) filedRows.sync(chats);
+
+    const liveAnchor =
+      container.querySelector(ALL_SECTION_SELECTOR) ??
+      chats?.closest('expandable-section') ??
+      chats ??
+      container.querySelectorAll('mat-nav-list')[1] ??
+      null;
+    if (liveAnchor) rememberedAnchor = liveAnchor;
+    else if (rememberedAnchor && !container.contains(rememberedAnchor)) rememberedAnchor = null;
+    const anchor = liveAnchor ?? rememberedAnchor;
+
+    if (!hasSidebarGeometry(nav, container, anchor)) {
+      clearFallbackTimer();
+      s.el.remove();
+      return false;
+    }
+
+    const nextNarrow = computeNarrow(nav, container, anchor);
+    const newControl = container.querySelector(newSelector) ?? nav.querySelector(newSelector);
+
+    if (anchor) {
+      clearFallbackTimer();
+      fallbackReadyContainer = null;
+      s.el.toggleAttribute('data-section-peer', anchor.matches('expandable-section'));
+      if (narrow !== nextNarrow) {
+        narrow = nextNarrow;
+        render();
+      }
+      // The chat list lives inside All. Mount beside its section so All can close independently.
+      if (s.el.nextElementSibling !== anchor) anchor.before(s.el);
+      return true;
+    }
+
+    if (nextNarrow) {
+      clearFallbackTimer();
+      const railControl =
+        newControl ??
+        container.querySelector(SIDEBAR_TOGGLE_SELECTOR) ??
+        nav.querySelector(SIDEBAR_TOGGLE_SELECTOR);
+      if (!railControl) {
+        s.el.remove();
+        return false;
+      }
+      s.el.removeAttribute('data-section-peer');
+      if (narrow !== true) {
+        narrow = true;
+        render();
+      }
+      const afterTarget = directChildContaining(container, newControl ?? railControl);
+      if (afterTarget) {
+        if (afterTarget.nextElementSibling !== s.el) afterTarget.after(s.el);
+      } else if (!container.contains(s.el)) {
+        container.prepend(s.el);
+      }
+      return true;
+    }
+
+    // Expanded sidebar without an All/chats anchor: never prepend into an unhydrated shell.
+    // Only fall back for 0-history accounts once both sidebar controls and the main chat UI
+    // have mounted and a brief settle window confirms no chat-list anchor is still arriving.
+    const hostNeedsInnerContent =
+      nav.matches('bard-sidenav,side-navigation-v2') && container === nav;
+    const mainReady = Boolean(
+      editor() || document.querySelector(modelSelector) || document.querySelector(questionSelector),
+    );
+    if (hostNeedsInnerContent || !newControl || !mainReady) {
+      clearFallbackTimer();
+      fallbackReadyContainer = null;
+      s.el.remove();
+      return false;
+    }
+
+    if (fallbackReadyContainer !== container) {
+      if (fallbackContainer !== container) {
+        clearFallbackTimer();
+        fallbackContainer = container;
+        fallbackTimer = window.setTimeout(() => {
+          fallbackTimer = 0;
+          fallbackContainer = null;
+          if (signal.aborted || !container.isConnected) return;
+          fallbackReadyContainer = container;
+          placeSidebar(document.querySelector(sideSelector));
+        }, FALLBACK_MOUNT_DELAY_MS);
+      }
+      s.el.remove();
+      return false;
+    }
+
+    s.el.removeAttribute('data-section-peer');
+    if (narrow !== false) {
+      narrow = false;
+      render();
+    }
+    const afterNew = directChildContaining(container, newControl);
+    if (afterNew) {
+      if (afterNew.nextElementSibling !== s.el) afterNew.after(s.el);
+    } else if (!container.contains(s.el)) {
+      container.prepend(s.el);
+    }
+    return true;
   }
 
   const context = () => scopeId(getScope());
@@ -271,7 +470,7 @@ export function createSidebar(
     }
     if (!key) return;
     try {
-      const data = await folderRequest(key);
+      const data = decodeFolders(await folderRequest(key));
       if (version === ticket && current(id)) {
         state = data;
         hydrated = id;
@@ -729,9 +928,7 @@ export function createSidebar(
     contents.id = 'dag-folder-items';
     contents.hidden = folded;
     if (narrow) {
-      const toggle = document.querySelector<HTMLElement>(
-        'button[aria-label="Open sidebar"],button[aria-label="打开侧边栏"],button[data-test-id="side-nav-menu-button"],side-nav-menu-button button',
-      );
+      const toggle = document.querySelector<HTMLElement>(SIDEBAR_TOGGLE_SELECTOR);
       area.append(
         button(uiText('Expand folders', '展开文件夹'), () => toggle?.click(), {
           icon: 'folder',
@@ -994,6 +1191,7 @@ export function createSidebar(
   chrome.storage.onChanged.addListener(changed);
   signal.addEventListener('abort', () => {
     if (chrome.runtime?.id) chrome.storage.onChanged.removeListener(changed);
+    clearFallbackTimer();
     resizeObserver?.disconnect();
     filedRows.sync(null);
     s.el.remove();
@@ -1005,29 +1203,10 @@ export function createSidebar(
       const nextChatId = currentId() ?? '';
       updatePageTitleTracking(nextChatId, pageNativeTitle());
       const nav = document.querySelector(sideSelector);
-      bindNavResize(nav);
-      const container = nav?.querySelector('side-navigation-content') ?? nav;
-      if (!container) {
-        s.el.remove();
+      placeSidebar(nav);
+      if (!nav) {
         if (loaded === context()) syncNativeTitles(false);
         return;
-      }
-      const chats = resolveAllChatsContainer(container);
-      if (loaded === context()) filedRows.sync(chats);
-      const anchor =
-        container.querySelector(ALL_SECTION_SELECTOR) ??
-        chats?.closest('expandable-section') ??
-        chats ??
-        container.querySelectorAll('mat-nav-list')[1];
-      const nextNarrow = computeNarrow(nav);
-      s.el.toggleAttribute('data-section-peer', !!anchor?.matches('expandable-section'));
-      // The chat list lives inside All. Mount beside its section so All can close independently.
-      if (anchor) {
-        if (s.el.nextElementSibling !== anchor) anchor.before(s.el);
-      } else if (!container.contains(s.el)) container.prepend(s.el);
-      if (narrow !== nextNarrow) {
-        narrow = nextNarrow;
-        render();
       }
       if (nextChatId !== activeChatId) {
         activeChatId = nextChatId;
