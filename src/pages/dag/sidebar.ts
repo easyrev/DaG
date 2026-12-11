@@ -79,10 +79,8 @@ export function createSidebar(
     flushingTitles = false;
   const observedDomTitles = new Map<string, string>();
 
-  let observedNav: Element | null = null;
-  let observedContainer: Element | null = null;
-  let observedNavWidth: number | undefined;
-  let observedContainerWidth: number | undefined;
+  const observedElements = new Set<Element>();
+  const observedWidths = new WeakMap<Element, number>();
   let fallbackTimer = 0;
   let fallbackContainer: Element | null = null;
   let fallbackReadyContainer: Element | null = null;
@@ -96,104 +94,102 @@ export function createSidebar(
     fallbackContainer = null;
   }
 
+  function unmountSidebar() {
+    filedRows.sync(null);
+    s.el.remove();
+  }
+
+  function syncFiledRows(chats: Element | null) {
+    filedRows.sync(s.el.isConnected && hydrated === context() ? chats : null);
+  }
+
   const resizeObserver =
     typeof ResizeObserver === 'function'
       ? new ResizeObserver((entries) => {
           let widthChanged = false;
           for (const entry of entries) {
-            if (entry.target === observedNav) {
-              const nextWidth =
-                observedNav.getBoundingClientRect().width || entry.contentRect.width;
-              if (nextWidth !== observedNavWidth) {
-                observedNavWidth = nextWidth;
-                widthChanged = true;
-              }
-            } else if (entry.target === observedContainer) {
-              const nextWidth =
-                observedContainer.getBoundingClientRect().width || entry.contentRect.width;
-              if (nextWidth !== observedContainerWidth) {
-                observedContainerWidth = nextWidth;
-                widthChanged = true;
-              }
+            if (!observedElements.has(entry.target)) continue;
+            const nextWidth = entry.target.getBoundingClientRect().width || entry.contentRect.width;
+            if (observedWidths.get(entry.target) !== nextWidth) {
+              observedWidths.set(entry.target, nextWidth);
+              widthChanged = true;
             }
           }
           if (widthChanged) placeSidebar(document.querySelector(sideSelector));
         })
       : null;
 
-  function bindSidebarResize(nav: Element | null, container: Element | null) {
-    const distinctContainer = container && container !== nav ? container : null;
-    if (nav !== observedNav) {
-      if (observedNav) resizeObserver?.unobserve(observedNav);
-      observedNav = nav;
-      observedNavWidth = undefined;
-      if (nav) resizeObserver?.observe(nav);
+  function bindSidebarResize(targets: readonly (Element | null)[]) {
+    const next = new Set<Element>();
+    for (const el of targets) if (el) next.add(el);
+    for (const prev of observedElements) {
+      if (!next.has(prev)) {
+        resizeObserver?.unobserve(prev);
+        observedElements.delete(prev);
+      }
     }
-    if (distinctContainer !== observedContainer) {
-      if (observedContainer) resizeObserver?.unobserve(observedContainer);
-      observedContainer = distinctContainer;
-      observedContainerWidth = undefined;
-      if (distinctContainer) resizeObserver?.observe(distinctContainer);
+    for (const el of next) {
+      if (!observedElements.has(el)) {
+        observedElements.add(el);
+        resizeObserver?.observe(el);
+      }
     }
   }
 
-  function measureSidebarWidth(
-    nav: Element | null,
-    container: Element | null,
-    anchor: Element | null,
-  ): number {
-    const cw =
-      container && container !== nav
-        ? container.getBoundingClientRect().width || (observedContainerWidth ?? 0)
-        : 0;
-    const nw = nav ? nav.getBoundingClientRect().width || (observedNavWidth ?? 0) : 0;
-    if (cw > 0 && nw > 0) return Math.min(cw, nw);
-    if (cw > 0) return cw;
-    if (nw > 0) return nw;
-    return anchor ? anchor.getBoundingClientRect().width : 0;
+  function elementWidth(el: Element | null): number {
+    if (!el) return 0;
+    return el.getBoundingClientRect().width || (observedWidths.get(el) ?? 0);
   }
 
   function hasSidebarGeometry(
-    nav: Element | null,
-    container: Element | null,
+    nav: Element,
+    container: Element,
+    mountParent: Element,
     anchor: Element | null,
   ): boolean {
-    const width = measureSidebarWidth(nav, container, anchor);
-    return width > 0 && width <= MAX_SIDEBAR_WIDTH;
+    const nw = elementWidth(nav);
+    const cw = container !== nav ? elementWidth(container) : nw;
+    const pw = mountParent !== container && mountParent !== nav ? elementWidth(mountParent) : cw;
+    const aw = anchor ? elementWidth(anchor) : 0;
+
+    if (nw > MAX_SIDEBAR_WIDTH || cw > MAX_SIDEBAR_WIDTH || pw > MAX_SIDEBAR_WIDTH) {
+      return false;
+    }
+
+    const boundedAnchorWidth = aw > 0 && aw <= MAX_SIDEBAR_WIDTH ? aw : 0;
+    const innerWidth =
+      container !== nav ? pw || cw || boundedAnchorWidth : pw || boundedAnchorWidth || nw;
+    return innerWidth > 0 && innerWidth <= MAX_SIDEBAR_WIDTH;
   }
 
-  function computeNarrow(
-    nav: Element | null,
-    container: Element | null,
-    anchor: Element | null,
-  ): boolean {
-    if (!nav) return false;
+  function computeNarrow(nav: Element, container: Element, mountParent: Element): boolean {
     if (
       nav.matches('.collapsed') ||
-      container?.matches('.collapsed') ||
+      container.matches('.collapsed') ||
       nav.querySelector('bard-sidenav.collapsed,side-navigation-content.collapsed')
     ) {
       return true;
     }
-    const width = measureSidebarWidth(nav, container, anchor);
-    return width > 0 && width < 120;
+    const widths = [elementWidth(nav), elementWidth(container), elementWidth(mountParent)].filter(
+      (w) => w > 0,
+    );
+    if (!widths.length) return false;
+    const visibleWidth = Math.min(...widths);
+    return visibleWidth > 0 && visibleWidth < 120;
   }
 
   function placeSidebar(nav: Element | null): boolean {
     const container = nav?.querySelector('side-navigation-content') ?? nav;
-    bindSidebarResize(nav, container);
     if (!nav || !container) {
+      bindSidebarResize([]);
       clearFallbackTimer();
       fallbackReadyContainer = null;
       rememberedAnchor = null;
-      filedRows.sync(null);
-      s.el.remove();
+      unmountSidebar();
       return false;
     }
 
     const chats = resolveAllChatsContainer(container);
-    if (loaded === context()) filedRows.sync(chats);
-
     const liveAnchor =
       container.querySelector(ALL_SECTION_SELECTOR) ??
       chats?.closest('expandable-section') ??
@@ -203,14 +199,20 @@ export function createSidebar(
     if (liveAnchor) rememberedAnchor = liveAnchor;
     else if (rememberedAnchor && !container.contains(rememberedAnchor)) rememberedAnchor = null;
     const anchor = liveAnchor ?? rememberedAnchor;
+    const mountParent =
+      (anchor?.parentElement && container.contains(anchor.parentElement)
+        ? anchor.parentElement
+        : null) ?? container;
 
-    if (!hasSidebarGeometry(nav, container, anchor)) {
+    bindSidebarResize([nav, container, mountParent]);
+
+    if (!hasSidebarGeometry(nav, container, mountParent, anchor)) {
       clearFallbackTimer();
-      s.el.remove();
+      unmountSidebar();
       return false;
     }
 
-    const nextNarrow = computeNarrow(nav, container, anchor);
+    const nextNarrow = computeNarrow(nav, container, mountParent);
     const newControl = container.querySelector(newSelector) ?? nav.querySelector(newSelector);
 
     if (anchor) {
@@ -223,6 +225,7 @@ export function createSidebar(
       }
       // The chat list lives inside All. Mount beside its section so All can close independently.
       if (s.el.nextElementSibling !== anchor) anchor.before(s.el);
+      syncFiledRows(chats);
       return true;
     }
 
@@ -233,7 +236,7 @@ export function createSidebar(
         container.querySelector(SIDEBAR_TOGGLE_SELECTOR) ??
         nav.querySelector(SIDEBAR_TOGGLE_SELECTOR);
       if (!railControl) {
-        s.el.remove();
+        unmountSidebar();
         return false;
       }
       s.el.removeAttribute('data-section-peer');
@@ -247,6 +250,7 @@ export function createSidebar(
       } else if (!container.contains(s.el)) {
         container.prepend(s.el);
       }
+      syncFiledRows(chats);
       return true;
     }
 
@@ -261,7 +265,7 @@ export function createSidebar(
     if (hostNeedsInnerContent || !newControl || !mainReady) {
       clearFallbackTimer();
       fallbackReadyContainer = null;
-      s.el.remove();
+      unmountSidebar();
       return false;
     }
 
@@ -277,7 +281,7 @@ export function createSidebar(
           placeSidebar(document.querySelector(sideSelector));
         }, FALLBACK_MOUNT_DELAY_MS);
       }
-      s.el.remove();
+      unmountSidebar();
       return false;
     }
 
@@ -292,6 +296,7 @@ export function createSidebar(
     } else if (!container.contains(s.el)) {
       container.prepend(s.el);
     }
+    syncFiledRows(chats);
     return true;
   }
 
@@ -920,7 +925,7 @@ export function createSidebar(
   function render() {
     titleTip.hide();
     filedRows.updateFiledSet(state);
-    filedRows.sync(resolveAllChatsContainer(document.querySelector(sideSelector)));
+    syncFiledRows(resolveAllChatsContainer(document.querySelector(sideSelector)));
     const id = context();
     const area = node('div', 'folder-area'),
       top = node('div', 'folder-heading'),
@@ -1193,8 +1198,8 @@ export function createSidebar(
     if (chrome.runtime?.id) chrome.storage.onChanged.removeListener(changed);
     clearFallbackTimer();
     resizeObserver?.disconnect();
-    filedRows.sync(null);
-    s.el.remove();
+    observedElements.clear();
+    unmountSidebar();
   });
 
   return {

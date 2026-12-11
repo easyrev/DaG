@@ -1224,16 +1224,18 @@ it('waits for Gemini sidebar hydration and layout geometry before mounting Folde
     },
   );
 
-  let currentWidth = 0;
-  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
+  let navWidth = 0;
+  let innerWidth = 0;
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const w = this.matches('bard-sidenav') ? navWidth : innerWidth;
     return {
-      width: currentWidth,
+      width: w,
       height: 30,
       x: 0,
       y: 0,
       left: 0,
       top: 0,
-      right: currentWidth,
+      right: w,
       bottom: 30,
       toJSON: () => ({}),
     };
@@ -1248,15 +1250,19 @@ it('waits for Gemini sidebar hydration and layout geometry before mounting Folde
   expect(document.querySelector('dag-folders')).toBeNull();
 
   // Stage 2: <side-navigation-content> shell mounts (width 280) with shimmer only — still no anchor.
-  currentWidth = 280;
+  navWidth = 280;
+  innerWidth = 280;
   const nav = document.querySelector('bard-sidenav')!;
   nav.innerHTML = '<side-navigation-content><div class="shimmer"></div></side-navigation-content>';
   sidebar.sync();
   await settle();
   expect(document.querySelector('dag-folders')).toBeNull();
 
-  // Stage 3: Anchor exists in DOM while sidebar width is temporarily unconstrained (1280px > 520px).
-  currentWidth = 1280;
+  // Stage 3: Outer <bard-sidenav> is already 280px while the actual insertion container
+  // (<side-navigation-content>) is still 1280px unconstrained — Folders must NOT mount early,
+  // AND the native chat row in All must remain visible (not hidden) while Folders is unmounted!
+  navWidth = 280;
+  innerWidth = 1280;
   const sideContent = nav.querySelector('side-navigation-content')!;
   sideContent.innerHTML =
     '<div data-test-id="new-chat-button"><a aria-label="New chat" href="/app"></a></div>' +
@@ -1265,9 +1271,21 @@ it('waits for Gemini sidebar hydration and layout geometry before mounting Folde
   sidebar.sync();
   await settle();
   expect(document.querySelector('dag-folders')).toBeNull();
+  expect(document.querySelector('a[href="/app/c1"]')?.hasAttribute('data-dag-filed-row')).toBe(
+    false,
+  );
 
-  // Stage 4: Sidebar CSS finishes laying out width (280px) -> ResizeObserver mounts preloaded folders right above All!
-  currentWidth = 280;
+  // Stage 3b: Outer <bard-sidenav> is 280px while inner container is 0px unlaid-out — still stays unmounted & native row stays visible.
+  innerWidth = 0;
+  sidebar.sync();
+  await settle();
+  expect(document.querySelector('dag-folders')).toBeNull();
+  expect(document.querySelector('a[href="/app/c1"]')?.hasAttribute('data-dag-filed-row')).toBe(
+    false,
+  );
+
+  // Stage 4: Inner container CSS finishes laying out width (280px) -> ResizeObserver mounts preloaded folders right above All AND hides duplicate native row!
+  innerWidth = 280;
   resizeCallback([{ target: sideContent, contentRect: { width: 280 } }]);
   const mounted = document.querySelector('dag-folders');
   expect(mounted).toBeTruthy();
