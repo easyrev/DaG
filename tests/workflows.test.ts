@@ -1684,3 +1684,144 @@ it('restores thinking tier from a nested submenu, ignores locked models, and cle
   });
   expect(activeTier).toBe('low');
 });
+it('never closes an unrelated Gemini overlay or clicks its backdrop when cleaning up model menus', async () => {
+  const { manageModel } = await import('../src/pages/dag/model');
+  store['dag:acct:a:model'] = {
+    id: 'carbon',
+    label: '4 Carbon',
+    thinkingLevel: 'high',
+    thinkingLabel: '高',
+  };
+
+  document.body.innerHTML =
+    '<a data-test-id="new-chat-button" href="/app">New chat</a>' +
+    '<button data-test-id="bard-mode-menu-button">Hydrogen</button>' +
+    '<div class="ql-editor" contenteditable="true"></div>' +
+    '<div class="cdk-overlay-container"></div>';
+
+  const overlayContainer = document.querySelector<HTMLElement>('.cdk-overlay-container')!;
+  const trigger = document.querySelector<HTMLButtonElement>(
+    '[data-test-id="bard-mode-menu-button"]',
+  )!;
+  const newChatBtn = document.querySelector<HTMLAnchorElement>('[data-test-id="new-chat-button"]')!;
+  newChatBtn.addEventListener('click', (e) => e.preventDefault());
+
+  let activeModel = 'hydrogen';
+  let activeTier: 'low' | 'medium' | 'high' = 'low';
+  let keepModeMenuOpenOnTierSelect = false;
+  let unrelatedClosed = 0;
+
+  const spawnUnrelatedPopup = () => {
+    if (document.querySelector('#unrelated-gemini-popup')) return;
+    const otherBackdrop = document.createElement('div');
+    otherBackdrop.id = 'unrelated-backdrop';
+    otherBackdrop.className = 'cdk-overlay-backdrop cdk-overlay-backdrop-showing';
+    const otherPane = document.createElement('div');
+    otherPane.className = 'cdk-overlay-pane';
+    otherPane.innerHTML =
+      '<div id="unrelated-gemini-popup" role="menu"><button role="menuitem">Upload file</button></div>';
+    otherBackdrop.onclick = () => {
+      unrelatedClosed++;
+      otherPane.remove();
+      otherBackdrop.remove();
+    };
+    overlayContainer.append(otherBackdrop, otherPane);
+  };
+
+  trigger.onclick = () => {
+    const existing = document.querySelector('#owned-mode-pane');
+    if (existing) {
+      existing.remove();
+      document.querySelector('#owned-mode-backdrop')?.remove();
+      return;
+    }
+    const modeBackdrop = document.createElement('div');
+    modeBackdrop.id = 'owned-mode-backdrop';
+    modeBackdrop.className = 'cdk-overlay-backdrop cdk-overlay-backdrop-showing';
+    const modePane = document.createElement('div');
+    modePane.id = 'owned-mode-pane';
+    modePane.className = 'cdk-overlay-pane';
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    menu.dataset.testId = 'gem-mode-menu';
+
+    const closeModeMenu = () => {
+      modePane.remove();
+      modeBackdrop.remove();
+    };
+    modeBackdrop.onclick = closeModeMenu;
+
+    for (const [id, ver] of [
+      ['hydrogen', '4 Hydrogen'],
+      ['carbon', '4 Carbon'],
+    ] as const) {
+      const row = document.createElement('button');
+      row.setAttribute('role', 'menuitemradio');
+      row.dataset.modeId = id;
+      row.setAttribute('aria-checked', String(activeModel === id));
+      row.innerHTML = `<span class="label">${ver}</span>`;
+      row.onclick = () => {
+        activeModel = id;
+        activeTier = 'low';
+        closeModeMenu();
+      };
+      menu.append(row);
+    }
+
+    const sep = document.createElement('hr');
+    sep.setAttribute('role', 'separator');
+    menu.append(sep);
+
+    for (const [lvl, txt] of [
+      ['low', '低'],
+      ['medium', '中'],
+      ['high', '高'],
+    ] as const) {
+      const tierBtn = document.createElement('button');
+      tierBtn.setAttribute('role', 'menuitemradio');
+      tierBtn.setAttribute('aria-checked', String(activeTier === lvl));
+      tierBtn.innerHTML = `<span class="label">${txt}</span>`;
+      tierBtn.onclick = () => {
+        activeTier = lvl;
+        tierBtn.setAttribute('aria-checked', 'true');
+        if (!keepModeMenuOpenOnTierSelect) closeModeMenu();
+        // Simulate another Gemini popup opening right as the mode menu closes (or while still open).
+        spawnUnrelatedPopup();
+      };
+      menu.append(tierBtn);
+    }
+
+    modePane.append(menu);
+    overlayContainer.append(modeBackdrop, modePane);
+  };
+
+  const m = manageModel(() => 'dag:acct:a', controller.signal);
+
+  // Case 1: Mode menu closes on tier click AND another Gemini popup opens simultaneously.
+  m.syncImmediate();
+  await vi.waitFor(() => {
+    expect(activeModel).toBe('carbon');
+    expect(activeTier).toBe('high');
+    expect(document.documentElement.hasAttribute('data-dag-silent-model')).toBe(false);
+  });
+  await settle();
+  expect(unrelatedClosed).toBe(0);
+  expect(document.querySelector('#unrelated-gemini-popup')).toBeTruthy();
+  expect(document.querySelector('#owned-mode-pane')).toBeNull();
+
+  // Clean up unrelated popup and test Case 2: Mode menu stays open on tier click while another popup also opened.
+  document.querySelector('#unrelated-gemini-popup')?.closest('.cdk-overlay-pane')?.remove();
+  document.querySelector('#unrelated-backdrop')?.remove();
+  keepModeMenuOpenOnTierSelect = true;
+  activeTier = 'low';
+  newChatBtn.click();
+  m.syncImmediate();
+
+  await vi.waitFor(() => {
+    expect(activeTier).toBe('high');
+    expect(document.querySelector('#owned-mode-pane')).toBeNull();
+    expect(document.documentElement.hasAttribute('data-dag-silent-model')).toBe(false);
+  });
+  expect(unrelatedClosed).toBe(0);
+  expect(document.querySelector('#unrelated-gemini-popup')).toBeTruthy();
+});
