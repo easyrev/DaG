@@ -1188,3 +1188,187 @@ it.each(['new-first', 'stale-first'] as const)(
     ).toBe('升级后侧栏里的正式标题 B');
   },
 );
+
+it('waits for Gemini sidebar hydration and layout geometry before mounting Folders, while preloading folder state in memory', async () => {
+  const { createSidebar } = await import('../src/pages/dag/sidebar');
+  const scope = scopes('/app', 'a@example.org', {}, false);
+  const key = scope.folder!;
+  let initial = applyFolderChange(emptyFolders(), {
+    type: 'create',
+    id: 'f',
+    name: 'Physical AI',
+    parent: null,
+  });
+  initial = applyFolderChange(initial, {
+    type: 'place',
+    folder: 'f',
+    ref: {
+      conversationId: 'c1',
+      url: '/app/c1',
+      title: 'Embodied Lance Data Architecture Dissection',
+      addedAt: 1,
+    },
+  });
+  store[key] = initial;
+
+  let resizeCallback = (_entries: Array<{ target: Element; contentRect: { width: number } }>) => {};
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(cb: typeof resizeCallback) {
+        resizeCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+
+  let navWidth = 0;
+  let innerWidth = 0;
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const w = this.matches('bard-sidenav') ? navWidth : innerWidth;
+    return {
+      width: w,
+      height: 30,
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: w,
+      bottom: 30,
+      toJSON: () => ({}),
+    };
+  });
+
+  // Stage 1: Empty unupgraded <bard-sidenav> shell (width 0) before Angular/CSS hydrates.
+  document.body.innerHTML = '<bard-sidenav></bard-sidenav>';
+  const sidebar = createSidebar(() => scope, controller.signal);
+  sidebar.sync();
+  await settle();
+  await settle();
+  expect(document.querySelector('dag-folders')).toBeNull();
+
+  // Stage 2: <side-navigation-content> shell mounts (width 280) with shimmer only — still no anchor.
+  navWidth = 280;
+  innerWidth = 280;
+  const nav = document.querySelector('bard-sidenav')!;
+  nav.innerHTML = '<side-navigation-content><div class="shimmer"></div></side-navigation-content>';
+  sidebar.sync();
+  await settle();
+  expect(document.querySelector('dag-folders')).toBeNull();
+
+  // Stage 3: Outer <bard-sidenav> is already 280px while the actual insertion container
+  // (<side-navigation-content>) is still 1280px unconstrained — Folders must NOT mount early,
+  // AND the native chat row in All must remain visible (not hidden) while Folders is unmounted!
+  navWidth = 280;
+  innerWidth = 1280;
+  const sideContent = nav.querySelector('side-navigation-content')!;
+  sideContent.innerHTML =
+    '<div data-test-id="new-chat-button"><a aria-label="New chat" href="/app"></a></div>' +
+    '<expandable-section>Gems</expandable-section>' +
+    '<expandable-section data-test-id="chats-expandable-section"><button>All</button><conversations-list><a href="/app/c1">Embodied Lance Data Architecture Dissection</a></conversations-list></expandable-section>';
+  sidebar.sync();
+  await settle();
+  expect(document.querySelector('dag-folders')).toBeNull();
+  expect(document.querySelector('a[href="/app/c1"]')?.hasAttribute('data-dag-filed-row')).toBe(
+    false,
+  );
+
+  // Stage 3b: Outer <bard-sidenav> is 280px while inner container is 0px unlaid-out — still stays unmounted & native row stays visible.
+  innerWidth = 0;
+  sidebar.sync();
+  await settle();
+  expect(document.querySelector('dag-folders')).toBeNull();
+  expect(document.querySelector('a[href="/app/c1"]')?.hasAttribute('data-dag-filed-row')).toBe(
+    false,
+  );
+
+  // Stage 4: Inner container CSS finishes laying out width (280px) -> ResizeObserver mounts preloaded folders right above All AND hides duplicate native row!
+  innerWidth = 280;
+  resizeCallback([{ target: sideContent, contentRect: { width: 280 } }]);
+  const mounted = document.querySelector('dag-folders');
+  expect(mounted).toBeTruthy();
+  expect(mounted?.nextElementSibling).toBe(
+    sideContent.querySelector('[data-test-id="chats-expandable-section"]'),
+  );
+  expect(mounted?.shadowRoot?.querySelector('[data-chat-id="c1"] .filed')?.textContent).toBe(
+    'Embodied Lance Data Architecture Dissection',
+  );
+  expect(document.querySelector('a[href="/app/c1"]')?.hasAttribute('data-dag-filed-row')).toBe(
+    true,
+  );
+});
+
+it('mounts compact folder toggle in collapsed rail without flashing expanded tree and supports zero-history accounts after hydration', async () => {
+  vi.useFakeTimers();
+  try {
+    const { createSidebar } = await import('../src/pages/dag/sidebar');
+    const scope = scopes('/app', 'a@example.org', {}, false);
+    const key = scope.folder!;
+    store[key] = applyFolderChange(emptyFolders(), {
+      type: 'create',
+      id: 'f',
+      name: '研究',
+      parent: null,
+    });
+
+    // 1. Collapsed sidebar boot: empty collapsed shell stays unmounted, then mounts compact icon after rail control.
+    let currentWidth = 68;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => ({
+      width: currentWidth,
+      height: 30,
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: currentWidth,
+      bottom: 30,
+      toJSON: () => ({}),
+    }));
+
+    document.body.innerHTML =
+      '<bard-sidenav class="collapsed"><side-navigation-content></side-navigation-content></bard-sidenav>';
+    const sidebar = createSidebar(() => scope, controller.signal);
+    sidebar.sync();
+    await settle();
+    expect(document.querySelector('dag-folders')).toBeNull();
+
+    const sideContent = document.querySelector('side-navigation-content')!;
+    sideContent.innerHTML =
+      '<button data-test-id="side-nav-menu-button" aria-label="Open sidebar"></button>' +
+      '<div data-test-id="new-chat-button"><a aria-label="New chat" href="/app"></a></div>';
+    sidebar.sync();
+    await settle();
+    const collapsedMounted = document.querySelector('dag-folders')!;
+    expect(collapsedMounted).toBeTruthy();
+    expect(collapsedMounted.previousElementSibling?.getAttribute('data-test-id')).toBe(
+      'new-chat-button',
+    );
+    expect(collapsedMounted.shadowRoot?.querySelector('[aria-label="展开文件夹"]')).toBeTruthy();
+    expect(collapsedMounted.shadowRoot?.querySelector('.folder-row')).toBeNull();
+
+    // 2. Expanded zero-history account (New chat + composer ready, no All/conversations-list):
+    // waits brief settle window, then mounts below New chat (never prepended above top controls).
+    currentWidth = 280;
+    document.querySelector('bard-sidenav')!.classList.remove('collapsed');
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      '<div class="ql-editor" contenteditable="true"><p></p></div>',
+    );
+    sidebar.sync();
+    expect(document.querySelector('dag-folders')).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(360);
+    const fallbackMounted = document.querySelector('dag-folders')!;
+    expect(fallbackMounted).toBeTruthy();
+    expect(fallbackMounted.previousElementSibling?.getAttribute('data-test-id')).toBe(
+      'new-chat-button',
+    );
+    expect(
+      fallbackMounted.shadowRoot?.querySelector('.folder-toggle[aria-label="研究"]'),
+    ).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
