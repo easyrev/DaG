@@ -131,6 +131,18 @@ function compareFolders(a: Folder, b: Folder) {
   );
 }
 
+function recordSupersededTitle(
+  existing: unknown,
+  oldTitle: string | undefined,
+  newTitle: string,
+): string[] | undefined {
+  const next = (Array.isArray(existing) ? existing : []).filter(
+    (t): t is string => typeof t === 'string' && !!t && t !== newTitle && t !== oldTitle,
+  );
+  if (oldTitle && oldTitle !== newTitle) next.push(oldTitle);
+  return next.length ? next.slice(-4) : undefined;
+}
+
 export function applyFolderChange(
   previous: FolderData,
   change: FolderChange,
@@ -251,19 +263,29 @@ export function applyFolderChange(
         data.folderContents[id] = refs.filter((c) => !matches(c));
       }
       if (change.folder) {
+        const nextTitle = prior?.customTitle
+          ? prior.title
+          : change.ref.title || prior?.title || uiText('Chat', '对话');
         const placed: ConversationReference = {
           ...change.ref,
           ...prior,
           url: change.ref.url || prior?.url || '',
-          title: prior?.customTitle
-            ? prior.title
-            : change.ref.title || prior?.title || uiText('Chat', '对话'),
+          title: nextTitle,
         };
         if (prior?.customTitle) {
           delete placed.provisionalTitle;
-        } else if (change.ref.title) {
-          if (change.ref.provisionalTitle) placed.provisionalTitle = true;
-          else delete placed.provisionalTitle;
+        } else {
+          if (change.ref.title) {
+            if (change.ref.provisionalTitle) placed.provisionalTitle = true;
+            else delete placed.provisionalTitle;
+          }
+          const superseded = recordSupersededTitle(
+            prior?.supersededTitles ?? change.ref.supersededTitles,
+            prior?.title,
+            nextTitle,
+          );
+          if (superseded) placed.supersededTitles = superseded;
+          else delete placed.supersededTitles;
         }
         (data.folderContents[change.folder] ??= []).unshift(placed);
       }
@@ -282,6 +304,9 @@ export function applyFolderChange(
             }
           }
           if (nextTitle && (nextTitle !== ref.title || ref.provisionalTitle)) {
+            const superseded = recordSupersededTitle(ref.supersededTitles, ref.title, nextTitle);
+            if (superseded) ref.supersededTitles = superseded;
+            else delete ref.supersededTitles;
             ref.title = nextTitle;
             delete ref.provisionalTitle;
             ref.updatedAt = now;

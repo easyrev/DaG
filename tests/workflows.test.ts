@@ -1013,3 +1013,178 @@ it('never ping-pongs or overwrites newer titles when two tabs of the same accoun
     '标签页B主动重命名',
   );
 });
+
+it.each(['new-first', 'stale-first'] as const)(
+  'self-heals pre-upgrade v1.1.6 records without provisionalTitle on first open (%s) and still prevents two-tab ping-pong',
+  async (order) => {
+    const { createSidebar } = await import('../src/pages/dag/sidebar');
+    const scope = scopes('/app', 'a@example.org', {}, false);
+    const key = scope.folder!;
+
+    // Exact v1.1.6 persisted shape: no provisionalTitle, no supersededTitles, no updatedAt.
+    store[key] = {
+      folders: [
+        {
+          id: 'f',
+          name: '研究',
+          parentId: null,
+          isExpanded: true,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      folderContents: {
+        f: [
+          {
+            conversationId: 'v116-opened',
+            url: '/app/v116-opened',
+            title: 'v1.1.6 停留在首条消息的旧标题 A',
+            addedAt: 10,
+          },
+          {
+            conversationId: 'v116-sidebar',
+            url: '/app/v116-sidebar',
+            title: 'v1.1.6 停留在首条消息的旧标题 B',
+            addedAt: 11,
+          },
+        ],
+      },
+    };
+
+    // Tab 1 opens `/app/v116-opened` directly (All collapsed for `v116-opened`, sidebar shows `v116-sidebar` formal title),
+    // while Tab 2 is an older background tab still displaying the old v1.1.6 titles.
+    const tab1Dom = document.createElement('div');
+    tab1Dom.innerHTML =
+      '<top-bar-actions><div class="conversation-title">升级后重开对话的正式标题 A</div></top-bar-actions>' +
+      '<bard-sidenav><side-navigation-content><conversations-list>' +
+      '<a href="/app/v116-sidebar"><div class="conversation-title">升级后侧栏里的正式标题 B</div></a>' +
+      '</conversations-list></side-navigation-content></bard-sidenav>';
+
+    const tab2Dom = document.createElement('div');
+    tab2Dom.innerHTML =
+      '<bard-sidenav><side-navigation-content><conversations-list>' +
+      '<a href="/app/v116-opened"><div class="conversation-title">v1.1.6 停留在首条消息的旧标题 A</div></a>' +
+      '<a href="/app/v116-sidebar"><div class="conversation-title">v1.1.6 停留在首条消息的旧标题 B</div></a>' +
+      '</conversations-list></side-navigation-content></bard-sidenav>';
+
+    const listenerTabMap = new Map<
+      (v: object, area: string) => void,
+      { dom: HTMLElement; path: string }
+    >();
+    let titleWrites = 0;
+
+    const activateTab = (ctx: { dom: HTMLElement; path: string }) => {
+      history.replaceState(null, '', ctx.path);
+      document.body.replaceChildren(ctx.dom);
+    };
+
+    const baseSendMessage = chrome.runtime.sendMessage;
+    const origAddListener = chrome.storage.onChanged.addListener;
+    let registeringCtx = { dom: tab1Dom, path: '/app/v116-opened' };
+    chrome.storage.onChanged.addListener = (fn: (v: object, area: string) => void) => {
+      listenerTabMap.set(fn, registeringCtx);
+      origAddListener(fn);
+    };
+
+    const pendingNotifications: Array<{ fn: (v: object, area: string) => void; nextVal: unknown }> =
+      [];
+    chrome.runtime.sendMessage = (async (m: {
+      kind: string;
+      key: string;
+      change?: FolderChange;
+      value?: unknown;
+      expected?: Draft;
+    }) => {
+      const prev = m.kind === 'folders' ? store[m.key] : undefined;
+      const res = await (
+        baseSendMessage as (arg: typeof m) => Promise<{ ok: boolean; value: unknown }>
+      )(m);
+      if (m.kind === 'folders' && m.change) {
+        if (m.change.type === 'titles') titleWrites++;
+        const nextVal = store[m.key];
+        if (JSON.stringify(prev) !== JSON.stringify(nextVal)) {
+          for (const fn of listeners) {
+            pendingNotifications.push({ fn, nextVal });
+          }
+        }
+      }
+      return res;
+    }) as typeof chrome.runtime.sendMessage;
+
+    const drainCrossTabEvents = async () => {
+      let rounds = 0;
+      while (pendingNotifications.length > 0) {
+        rounds++;
+        expect(rounds).toBeLessThan(10);
+        const batch = pendingNotifications.splice(0, pendingNotifications.length);
+        for (const { fn, nextVal } of batch) {
+          const ctx = listenerTabMap.get(fn);
+          if (ctx) activateTab(ctx);
+          fn({ [key]: { newValue: nextVal } }, 'local');
+          await settle();
+          await settle();
+        }
+      }
+    };
+
+    // Mount Tab 1 (already showing formal titles with zero further DOM mutations) and Tab 2 (showing stale titles).
+    const ctx1 = { dom: tab1Dom, path: '/app/v116-opened' };
+    const ctx2 = { dom: tab2Dom, path: '/app' };
+
+    let tab1!: ReturnType<typeof createSidebar>;
+    let tab2!: ReturnType<typeof createSidebar>;
+    const mount1 = async () => {
+      registeringCtx = ctx1;
+      activateTab(ctx1);
+      tab1 = createSidebar(() => scope, controller.signal);
+      tab1.sync();
+      await settle();
+      await settle();
+    };
+    const mount2 = async () => {
+      registeringCtx = ctx2;
+      activateTab(ctx2);
+      tab2 = createSidebar(() => scope, controller.signal);
+      tab2.sync();
+      await settle();
+      await settle();
+    };
+    if (order === 'new-first') {
+      await mount1();
+      await mount2();
+    } else {
+      await mount2();
+      await mount1();
+    }
+
+    await drainCrossTabEvents();
+    activateTab(ctx2);
+    tab2.sync();
+    await settle();
+    await settle();
+    await drainCrossTabEvents();
+
+    // Tab 1 healed both legacy v1.1.6 records in a single batch write, and Tab 2 did not revert or ping-pong.
+    expect(titleWrites).toBe(1);
+    const saved = (store[key] as ReturnType<typeof emptyFolders>).folderContents.f;
+    expect(saved.map((c) => [c.conversationId, c.title])).toEqual([
+      ['v116-opened', '升级后重开对话的正式标题 A'],
+      ['v116-sidebar', '升级后侧栏里的正式标题 B'],
+    ]);
+    expect(
+      tab1Dom
+        .querySelector('dag-folders')!
+        .shadowRoot!.querySelector('[data-chat-id="v116-opened"] .filed')?.textContent,
+    ).toBe('升级后重开对话的正式标题 A');
+    expect(
+      tab2Dom
+        .querySelector('dag-folders')!
+        .shadowRoot!.querySelector('[data-chat-id="v116-opened"] .filed')?.textContent,
+    ).toBe('升级后重开对话的正式标题 A');
+    expect(
+      tab2Dom
+        .querySelector('dag-folders')!
+        .shadowRoot!.querySelector('[data-chat-id="v116-sidebar"] .filed')?.textContent,
+    ).toBe('升级后侧栏里的正式标题 B');
+  },
+);

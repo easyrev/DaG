@@ -159,7 +159,7 @@ export function createSidebar(
     }
   }
 
-  function syncNativeTitles() {
+  function syncNativeTitles(fromStorageChange = false) {
     const id = context();
     if (hydrated !== id || failure || !getScope().folder) return;
 
@@ -191,11 +191,15 @@ export function createSidebar(
           const candidate = live.get(key);
           if (!candidate) continue;
           const prevDom = observedDomTitles.get(key);
+          const isSuperseded =
+            Array.isArray(ref.supersededTitles) && ref.supersededTitles.includes(candidate);
           const isProvisional = Boolean(ref.provisionalTitle) || isPlaceholderChatTitle(ref.title);
-          // Only push non-provisional title changes when THIS tab observed a live DOM transition,
-          // preventing a stale background tab from writing its older DOM title back on storage sync.
+          // Heal pre-upgrade v1.1.6 stale prompt records on initial sight (unless candidate was
+          // already superseded or this read came from an inbound storage change), and otherwise
+          // require an active DOM transition observed in THIS tab so stale tabs never ping-pong.
+          const initialHealing = prevDom === undefined && !fromStorageChange && !isSuperseded;
           const domChangedInThisTab = prevDom !== undefined && prevDom !== candidate;
-          if (candidate !== ref.title && (isProvisional || domChangedInThisTab)) {
+          if (candidate !== ref.title && (isProvisional || initialHealing || domChangedInThisTab)) {
             updates[key] = candidate;
             domPatches.push([ref.conversationId, candidate]);
           }
@@ -232,7 +236,7 @@ export function createSidebar(
       hydrated = id;
       failure = '';
       render();
-      syncNativeTitles();
+      syncNativeTitles(false);
     }
   }
 
@@ -251,11 +255,12 @@ export function createSidebar(
     signal,
   });
 
-  async function read() {
+  async function read(fromStorageChange = false) {
     const id = context(),
       key = getScope().folder,
       version = ++ticket;
-    if (loaded !== id) {
+    const switchingScope = loaded !== id;
+    if (switchingScope) {
       state = emptyFolders();
       hydrated = '';
       queuedTitles = {};
@@ -272,7 +277,7 @@ export function createSidebar(
         hydrated = id;
         failure = '';
         render();
-        syncNativeTitles();
+        syncNativeTitles(fromStorageChange && !switchingScope);
         if (!state.folders.length) void tryAutoImportLegacy(id);
       }
     } catch (e) {
@@ -984,7 +989,7 @@ export function createSidebar(
         }
       }
     }
-    void read();
+    void read(true);
   };
   chrome.storage.onChanged.addListener(changed);
   signal.addEventListener('abort', () => {
@@ -1004,7 +1009,7 @@ export function createSidebar(
       const container = nav?.querySelector('side-navigation-content') ?? nav;
       if (!container) {
         s.el.remove();
-        if (loaded === context()) syncNativeTitles();
+        if (loaded === context()) syncNativeTitles(false);
         return;
       }
       const chats = resolveAllChatsContainer(container);
@@ -1036,8 +1041,8 @@ export function createSidebar(
           }
         }
       }
-      if (loaded !== context()) void read();
-      else syncNativeTitles();
+      if (loaded !== context()) void read(false);
+      else syncNativeTitles(false);
       pendingFiling.reconcile();
     },
     moveCurrent() {
