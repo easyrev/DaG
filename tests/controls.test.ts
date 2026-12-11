@@ -83,6 +83,26 @@ describe('personal controls', () => {
     expect(modelOf(item)).toEqual({ id: 'paid-id', label: 'Deep' });
     item.dataset.modeId = 'upsell_ULTRA';
     expect(modelOf(item)).toBeNull();
+
+    const v4Item = document.createElement('gem-menu-item');
+    v4Item.dataset.modeId = 'carbon-id';
+    v4Item.innerHTML =
+      '<span class="label" aria-hidden="true">高难任务</span><span class="sublabel" aria-hidden="true">4 Carbon</span><mat-icon>check</mat-icon>';
+    expect(modelOf(v4Item)).toEqual({ id: 'carbon-id', label: '4 Carbon' });
+
+    v4Item.insertAdjacentHTML('beforeend', '<mat-icon data-mat-icon-name="lock">lock</mat-icon>');
+    expect(modelOf(v4Item)).toBeNull();
+
+    const { formatModelSummary } = await import('../src/pages/dag/model');
+    expect(
+      formatModelSummary({
+        id: 'carbon-id',
+        label: '4 Carbon',
+        thinkingLevel: 'high',
+        thinkingLabel: '高',
+      }),
+    ).toBe('4 Carbon · 高');
+    expect(formatModelSummary({ id: 'neon', label: 'Deeper analysis' })).toBe('Deeper analysis');
   });
   it('never uses another account route when opening imported conversations', () => {
     expect(validChatUrl('/u/9/app/chat', '/u/1')).toBe('/u/1/app/chat');

@@ -132,6 +132,32 @@ describe('DaG popup (Plan A)', () => {
     expect(screen.getByRole('status').textContent).toBe('Default model cleared');
   });
 
+  it('formats live model + thinking tier updates from chrome.storage.onChanged', async () => {
+    const { listeners } = setupChromeMock({ preferredModel: '4 Hydrogen' });
+
+    render(<App />);
+    await screen.findByText('4 Hydrogen');
+
+    for (const fn of listeners) {
+      fn(
+        {
+          'dag:acct:abc:model': {
+            oldValue: { id: 'hydrogen', label: '4 Hydrogen' },
+            newValue: {
+              id: 'carbon',
+              label: '4 Carbon',
+              thinkingLevel: 'high',
+              thinkingLabel: '高',
+            },
+          },
+        },
+        'local',
+      );
+    }
+
+    await screen.findByText('4 Carbon · 高');
+  });
+
   it('re-localizes active status notices immediately when language changes', async () => {
     const { listeners } = setupChromeMock({ grantNotifications: false });
 

@@ -17,7 +17,7 @@ export const stopSelector =
 export const newSelector =
   '[data-test-id="new-chat-button"] a[href],a[data-test-id="new-chat-button"],button[data-test-id="new-chat-button"],a[aria-label="New chat"],a[aria-label="发起新对话"],a[aria-label="新对话"]';
 export const modelSelector =
-  '[data-test-id="bard-mode-menu-button"],[data-test-id="model-selector"],button.input-area-switch';
+  '[data-test-id="bard-mode-menu-button"],[data-testid="bard-mode-menu-button"],[data-test-id="model-selector"],[data-testid="model-selector"],button.input-area-switch,bard-mode-switcher button[aria-haspopup]';
 const topBarTitleSelector =
   'top-bar-actions .conversation-title,.conversation-title-container .conversation-title,conversation-title .conversation-title,[data-test-id="conversation-title-button"],[data-test-id="conversation-title"],[data-testid="conversation-title"]';
 const nonTitleDecorationSelector =
