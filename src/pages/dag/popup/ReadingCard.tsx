@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { readingControls, readingSettings, type ReadingSetting } from '../reading';
 import { getCopy, type ReadingPresetId, type UiLang } from './i18n';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger, Slider, cn } from './ui';
-import { formatReadingValue, matchReadingPreset, type ReadingValues } from './usePopupState';
+import { formatReadingValue, matchReadingPreset, type ReadingValues } from './reading-presets';
 
 interface ReadingCardProps {
   lang: UiLang;
@@ -121,6 +121,7 @@ export function ReadingCard({ lang, values, onChange, onPreset, onReset }: Readi
                   <Slider
                     id={`slider-${setting}`}
                     aria-label={copy.readingLabels[setting]}
+                    aria-valuetext={formatted}
                     min={rule.min}
                     max={rule.max}
                     step={rule.step}

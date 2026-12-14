@@ -1,5 +1,8 @@
 {
   "description": {
-    "message": "Local-first folder workspace, live reading typography, crash-safe drafts, and lossless export for Gemini Web."
+    "message": "Reading controls, question navigation, timestamps and export for ChatGPT and Gemini, plus Gemini folders and draft recovery."
+  },
+  "firefoxDescription": {
+    "message": "Reading controls, question navigation, message timestamps, and conversation export for Claude and ChatGPT."
   }
 }

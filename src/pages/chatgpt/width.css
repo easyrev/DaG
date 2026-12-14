@@ -1,0 +1,70 @@
+@media screen {
+  :is(main, [role='main'])
+    :is(
+      [data-app-action-timeline-scroll],
+      [data-thread-user-message-navigation-content],
+      [data-thread-find-target='conversation'],
+      [data-conversation-transcript],
+      [data-testid^='conversation-turn-'],
+      #thread-bottom-container,
+      [class*='--thread-content-max-width'],
+      [class*='--thread-body-max-width']
+    ) {
+    --thread-content-responsive-max-width: var(--dag-chatgpt-width, 830px) !important;
+    --thread-content-max-width: var(--dag-chatgpt-width, 830px) !important;
+    --thread-body-max-width: var(--dag-chatgpt-width, 830px) !important;
+  }
+
+  :is(main, [role='main'])
+    :is(
+      [data-thread-user-message-navigation-content],
+      [data-conversation-transcript],
+      [data-testid^='conversation-turn-'] .mx-auto[class*='max-w-'],
+      #thread-bottom-container .mx-auto[class*='max-w-']
+    ) {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: min(100%, var(--dag-chatgpt-width, 830px)) !important;
+    margin-inline: auto;
+  }
+
+  :is(main, [role='main'])
+    :is(
+      [data-message-author-role='user'],
+      [data-message-author-role='assistant'],
+      [data-message-role='user'],
+      [data-message-role='assistant'],
+      [data-user-message-bubble],
+      [data-response-body],
+      [data-content-search-unit-key$=':assistant'],
+      [data-chatgpt-search-unit-key$=':assistant']
+    ) {
+    &,
+    :is(.markdown, [data-markdown-text-style], .whitespace-pre-wrap, p, li, blockquote, td, th) {
+      font-size: var(--dag-body, 16px) !important;
+      line-height: var(--dag-line, 1.6) !important;
+    }
+
+    :is(h1, h2, h3, h4, h5, h6) {
+      --dag-level: 0;
+      font-size: calc(
+        var(--dag-body, 16px) * (1 + (var(--dag-heading, 1.25) - 1) * var(--dag-level))
+      ) !important;
+      font-weight: 650 !important;
+      line-height: 1.35 !important;
+      margin-block: 1.05em 0.35em !important;
+    }
+    h1 {
+      --dag-level: 1;
+    }
+    h2 {
+      --dag-level: 0.65;
+    }
+    h3 {
+      --dag-level: 0.35;
+    }
+    :is(h1, h2, h3, h4, h5, h6) :is(span, strong, b, a) {
+      font-size: inherit !important;
+    }
+  }
+}

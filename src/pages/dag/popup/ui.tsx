@@ -38,6 +38,9 @@ export function Switch({
 }
 
 export function Slider({
+  id,
+  'aria-label': label,
+  'aria-valuetext': valueText,
   className,
   ...props
 }: ComponentPropsWithoutRef<typeof SliderPrimitive.Root>) {
@@ -53,6 +56,9 @@ export function Slider({
         <SliderPrimitive.Range className="absolute h-full bg-[var(--control-active)]" />
       </SliderPrimitive.Track>
       <SliderPrimitive.Thumb
+        id={id}
+        aria-label={label}
+        aria-valuetext={valueText}
         className={cn(
           'block h-3.5 w-3.5 rounded-full border-2 border-[var(--control-active)] bg-card shadow-xs transition-transform',
           'hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-card',

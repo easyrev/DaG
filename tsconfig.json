@@ -12,5 +12,5 @@
     "types": ["chrome", "vite/client"],
     "noEmit": true
   },
-  "include": ["src/pages/dag/**/*.ts", "src/pages/dag/**/*.tsx", "tests/**/*.ts", "tests/**/*.tsx", "vite.config.dag.ts"]
+  "include": ["src/pages", "tests", "manifest.firefox.ts", "vite.config.dag.ts"]
 }

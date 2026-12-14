@@ -2,15 +2,25 @@ import { uiText } from './locale';
 import DOMPurify from 'dompurify';
 import Turndown from 'turndown';
 import type { Turn } from './gemini';
+export interface ExportAttachment {
+  kind: 'image';
+  alt: string;
+  src: string;
+  dataUrl?: string;
+}
 export interface ExportMessage {
   role: 'user' | 'assistant';
   id: string;
   time: string | null;
   html: string;
   markdown: string;
+  zipMarkdown?: string;
+  attachments?: ExportAttachment[];
 }
+export type Assistant = 'Claude' | 'Gemini' | 'ChatGPT';
 export interface Packet {
   title: string;
+  assistant?: Assistant;
   messages: ExportMessage[];
   format: 'pdf' | 'png';
 }
@@ -55,6 +65,9 @@ const tags = [
   'sup',
   'img',
 ];
+const imageSkipAncestor =
+  '[data-dag-ui],[aria-hidden="true"],[role="toolbar"],[data-testid="message-actions"],[data-testid="user-message-actions"],[data-message-action-bar],message-actions,thinking-panel,deep-research-immersive-panel,immersive-editor,source-inline-chip,sources-carousel-inline,browse-web-chip,[data-testid*="avatar"],[data-test-id*="avatar"],.avatar,.user-avatar,.favicon';
+const attOrigin = 'https://dag-att.invalid/';
 function web(href: string | null) {
   if (!href) return '';
   try {
@@ -63,6 +76,63 @@ function web(href: string | null) {
   } catch {
     return '';
   }
+}
+function imageSource(raw: string | null) {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^data:image\//i.test(trimmed)) return trimmed;
+  try {
+    const u = new URL(trimmed, location.href);
+    return ['http:', 'https:', 'blob:'].includes(u.protocol) ? u.href : '';
+  } catch {
+    return '';
+  }
+}
+export function isContentImage(img: HTMLImageElement, allowReportPanels = false) {
+  const skipSelector = allowReportPanels
+    ? imageSkipAncestor.replace(',deep-research-immersive-panel,immersive-editor', '')
+    : imageSkipAncestor;
+  if (img.closest(skipSelector)) return false;
+  if (img.getAttribute('role') === 'presentation') return false;
+  const src = imageSource(img.getAttribute('src'));
+  if (!src) return false;
+  const alt = (img.getAttribute('alt') ?? '').trim();
+  if (/^(?:user|assistant|profile|account)\s+avatar$/i.test(alt) || /\bfavicon\b/i.test(alt))
+    return false;
+  if (/^https:\/\/lh\d+\.googleusercontent\.com\/a\//i.test(src)) return false;
+  if (
+    img.naturalWidth > 0 &&
+    img.naturalHeight > 0 &&
+    img.naturalWidth <= 36 &&
+    img.naturalHeight <= 36
+  )
+    return false;
+  return true;
+}
+export function collectExtraImages(
+  container: HTMLElement,
+  parts: readonly HTMLElement[],
+  isOwned?: (img: HTMLImageElement) => boolean,
+) {
+  const before: HTMLImageElement[] = [];
+  const after: HTMLImageElement[] = [];
+  const anchor = parts[0] ?? null;
+  for (const img of container.querySelectorAll<HTMLImageElement>('img')) {
+    if (parts.some((part) => part.contains(img))) continue;
+    if (isOwned && !isOwned(img)) continue;
+    if (!isContentImage(img)) continue;
+    if (anchor && anchor.compareDocumentPosition(img) & Node.DOCUMENT_POSITION_PRECEDING) {
+      before.push(img);
+    } else {
+      after.push(img);
+    }
+  }
+  return { before, after };
+}
+function imagePlaceholderLabel(alt: string) {
+  const fallback = uiText('Image', '图片');
+  return !alt || alt === fallback ? `[${fallback}]` : `[${fallback}: ${alt}]`;
 }
 const md = new Turndown({
   headingStyle: 'atx',
@@ -88,6 +158,10 @@ md.addRule('table', {
   },
 });
 md.addRule('strikethrough', { filter: ['s', 'del'], replacement: (t) => '~~' + t + '~~' });
+md.addRule('imagePlaceholder', {
+  filter: (el) => el.nodeName === 'IMG' && !el.getAttribute('src'),
+  replacement: (_, el) => imagePlaceholderLabel((el as HTMLImageElement).alt?.trim() ?? ''),
+});
 const escaped = md.escape.bind(md);
 md.escape = (text) => escaped(text).replace(/\\\[(\d+)\\\]/g, '[$1]');
 export function safeFragment(html: string) {
@@ -163,9 +237,14 @@ export function canvasRoot(doc = document) {
     'immersive-editor .ProseMirror,[data-test-id="canvas-document"] .ProseMirror,.immersive-editor .ProseMirror',
   );
 }
-export function extract(root: HTMLElement, report?: 'clean' | 'sources') {
+export function extract(
+  root: HTMLElement,
+  report?: 'clean' | 'sources',
+  liveImages?: HTMLImageElement[],
+) {
   const clone = root.cloneNode(true) as HTMLElement;
   const sources = new Map<string, string>();
+  const allowReportPanels = Boolean(report);
   if (report) {
     const panel = root.closest('deep-research-immersive-panel');
     if (panel)
@@ -193,21 +272,49 @@ export function extract(root: HTMLElement, report?: 'clean' | 'sources') {
       eq.replaceWith(f + tex + f);
     }
   }
-  for (const el of clone.querySelectorAll(skip)) el.remove();
-  const originalImgs = [...root.querySelectorAll<HTMLImageElement>('img')];
-  for (const img of clone.querySelectorAll('img')) {
-    const url = web(img.getAttribute('src'));
-    const original = originalImgs.find((o) => o.getAttribute('src') === img.getAttribute('src'));
-    const data = original && embeddedImage(original);
-    if (data) {
-      img.src = data;
-      if (url) img.setAttribute('data-original', url);
-    } else if (url) {
-      const a = document.createElement('a');
-      a.href = url;
-      a.textContent = img.alt || uiText('Image', '图片');
-      img.replaceWith(a);
-    } else img.remove();
+  for (const el of clone.querySelectorAll(skip)) {
+    if (
+      el.tagName === 'BUTTON' &&
+      !el.closest('thinking-panel,message-actions,[aria-hidden="true"],[data-dag-ui]')
+    ) {
+      const imgs = [...el.querySelectorAll<HTMLImageElement>('img')].filter((img) =>
+        isContentImage(img, allowReportPanels),
+      );
+      if (imgs.length) {
+        const block = el.ownerDocument.createElement('p');
+        block.append(...imgs);
+        el.replaceWith(block);
+        continue;
+      }
+    }
+    el.remove();
+  }
+  const originalImgs = liveImages ?? [...root.querySelectorAll<HTMLImageElement>('img')];
+  const usedOriginals = new Set<HTMLImageElement>();
+  const attachments: ExportAttachment[] = [];
+  for (const img of clone.querySelectorAll<HTMLImageElement>('img')) {
+    const rawSrc = img.getAttribute('src');
+    const src = imageSource(rawSrc);
+    const original = originalImgs.find(
+      (o) =>
+        !usedOriginals.has(o) &&
+        (o.getAttribute('src') === rawSrc || (src && imageSource(o.getAttribute('src')) === src)),
+    );
+    if (original) usedOriginals.add(original);
+    if (
+      !src ||
+      !isContentImage(img, allowReportPanels) ||
+      (original && !isContentImage(original, allowReportPanels))
+    ) {
+      img.remove();
+      continue;
+    }
+    const alt = img.alt?.trim() || uiText('Image', '图片');
+    const dataUrl = /^data:image\//i.test(src) ? src : original ? embeddedImage(original) : '';
+    const idx = attachments.length;
+    attachments.push({ kind: 'image', alt, src, ...(dataUrl ? { dataUrl } : {}) });
+    img.setAttribute('src', attOrigin + idx);
+    img.setAttribute('alt', alt);
   }
   for (const a of clone.querySelectorAll<HTMLAnchorElement>('a[href]')) {
     const href = web(a.getAttribute('href'));
@@ -230,25 +337,109 @@ export function extract(root: HTMLElement, report?: 'clean' | 'sources') {
   }
   const plain = document.createElement('div');
   plain.append(safeFragment(clone.innerHTML));
-  const html = plain.innerHTML;
-  for (const [i, img] of [...plain.querySelectorAll('img')].entries()) {
-    const source = clone.querySelectorAll('img')[i]?.getAttribute('data-original');
-    if (source) img.src = source;
+  if (!attachments.length) {
+    return { html: plain.innerHTML, markdown: md.turndown(plain).trim(), sources: sources.size };
   }
-  return { html, markdown: md.turndown(plain).trim(), sources: sources.size };
+  const attachmentOf = (img: Element) => {
+    const src = img.getAttribute('src') ?? '';
+    if (!src.startsWith(attOrigin)) return null;
+    const idx = Number(src.slice(attOrigin.length));
+    return Number.isInteger(idx) && attachments[idx] ? { idx, att: attachments[idx] } : null;
+  };
+  const plainForHtml = plain.cloneNode(true) as HTMLDivElement;
+  for (const img of plainForHtml.querySelectorAll('img')) {
+    const entry = attachmentOf(img);
+    if (!entry) continue;
+    const { att } = entry;
+    const webUrl = web(att.src);
+    if (att.dataUrl) {
+      img.setAttribute('src', att.dataUrl);
+    } else if (webUrl) {
+      const a = document.createElement('a');
+      a.href = webUrl;
+      a.textContent = att.alt;
+      img.replaceWith(a);
+    } else {
+      img.remove();
+    }
+  }
+  const html = plainForHtml.innerHTML;
+
+  const plainForMd = plain.cloneNode(true) as HTMLDivElement;
+  for (const img of plainForMd.querySelectorAll('img')) {
+    const entry = attachmentOf(img);
+    if (!entry) continue;
+    const { att } = entry;
+    const webUrl = web(att.src);
+    if (webUrl && att.dataUrl) {
+      img.setAttribute('src', webUrl);
+    } else if (webUrl) {
+      const a = document.createElement('a');
+      a.href = webUrl;
+      a.textContent = att.alt;
+      img.replaceWith(a);
+    } else {
+      img.removeAttribute('src');
+    }
+  }
+  const markdown = md.turndown(plainForMd).trim();
+
+  for (const img of plain.querySelectorAll('img')) {
+    const entry = attachmentOf(img);
+    if (entry) img.setAttribute('src', 'dag-attachment:' + entry.idx);
+  }
+  const zipMarkdown = md.turndown(plain).trim();
+
+  return { html, markdown, zipMarkdown, attachments, sources: sources.size };
 }
 export function message(turn: Turn): ExportMessage {
-  const { html, markdown } = extract(turn.body);
-  return { id: turn.id, role: turn.role, time: turn.time, html, markdown };
+  const parts = [turn.body];
+  const extra =
+    turn.body === turn.el ? { before: [], after: [] } : collectExtraImages(turn.el, parts);
+  if (!extra.before.length && !extra.after.length) {
+    const { html, markdown, zipMarkdown, attachments } = extract(turn.body);
+    return {
+      id: turn.id,
+      role: turn.role,
+      time: turn.time,
+      html,
+      markdown,
+      ...(attachments ? { zipMarkdown, attachments } : {}),
+    };
+  }
+  const doc = turn.el.ownerDocument;
+  const container = doc.createElement('div');
+  const appendImg = (img: HTMLImageElement) => {
+    const p = doc.createElement('p');
+    p.append(img.cloneNode(true));
+    container.append(p);
+  };
+  for (const img of extra.before) appendImg(img);
+  container.append(turn.body.cloneNode(true));
+  for (const img of extra.after) appendImg(img);
+  const liveImages = [
+    ...extra.before,
+    ...turn.body.querySelectorAll<HTMLImageElement>('img'),
+    ...extra.after,
+  ];
+  const { html, markdown, zipMarkdown, attachments } = extract(container, undefined, liveImages);
+  return {
+    id: turn.id,
+    role: turn.role,
+    time: turn.time,
+    html,
+    markdown,
+    ...(attachments ? { zipMarkdown, attachments } : {}),
+  };
 }
-export function markdownDoc(title: string, msgs: ExportMessage[]) {
+export function markdownDoc(title: string, msgs: ExportMessage[], assistant = 'Gemini') {
   return (
     '# ' +
     title +
     '\n\n' +
     msgs
       .map(
-        (m) => '## ' + (m.role === 'user' ? uiText('You', '你') : 'Gemini') + '\n\n' + m.markdown,
+        (m) => '## ' + (m.role === 'user' ? uiText('You', '你') : assistant) + '\n\n' + m.markdown,
       )
       .join('\n\n') +
     '\n'

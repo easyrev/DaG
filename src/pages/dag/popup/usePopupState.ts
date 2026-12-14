@@ -12,33 +12,7 @@ import { readingControls, readingSettings, readingValue, type ReadingSetting } f
 import { inspectActiveTab } from '../runtime';
 import type { LangPref, ReadingPresetId, StatusNotice, UiLang } from './i18n';
 
-export type ReadingValues = Record<ReadingSetting, number>;
-
-export const READING_PRESETS: Record<ReadingPresetId, ReadingValues> = {
-  compact: { width: 680, body: 15, heading: 120, line: 150 },
-  standard: {
-    width: readingControls.width.initial,
-    body: readingControls.body.initial,
-    heading: readingControls.heading.initial,
-    line: readingControls.line.initial,
-  },
-  wide: { width: 1080, body: 16, heading: 125, line: 165 },
-};
-
-export function matchReadingPreset(values: ReadingValues): ReadingPresetId | null {
-  for (const id of ['compact', 'standard', 'wide'] as const) {
-    const preset = READING_PRESETS[id];
-    if (readingSettings.every((key) => values[key] === preset[key])) return id;
-  }
-  return null;
-}
-
-export function formatReadingValue(setting: ReadingSetting, value: number): string {
-  if (setting === 'line') {
-    return (value / 100).toFixed(2).replace(/\.?0+$/, '') + '×';
-  }
-  return value + readingControls[setting].unit;
-}
+import { READING_PRESETS, readingPresetPatch, type ReadingValues } from './reading-presets';
 
 export interface PageStatus {
   account: string | null;
@@ -257,12 +231,8 @@ export function usePopupState() {
 
   const applyReadingPreset = useCallback((presetId: ReadingPresetId) => {
     const values = READING_PRESETS[presetId];
-    const patch: Record<string, number> = {};
-    for (const setting of readingSettings) {
-      const key = readingControls[setting].key;
-      touchedKeysRef.current.add(key);
-      patch[key] = values[setting];
-    }
+    const patch = readingPresetPatch(presetId);
+    for (const key of Object.keys(patch)) touchedKeysRef.current.add(key);
     setReading({ ...values });
     void chrome.storage.local.set(patch);
   }, []);

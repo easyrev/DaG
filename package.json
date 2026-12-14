@@ -7,14 +7,15 @@
   "scripts": {
     "build": "vite build --config vite.config.dag.ts",
     "build:dag": "bun run build",
+    "build:firefox": "vite build --config vite.config.dag.ts --mode firefox",
     "release:package": "bash scripts/package-release.sh",
     "dev:dag": "vite build --watch --mode development --config vite.config.dag.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --maxWorkers=1",
     "test:changed": "bun run test",
     "test:dag": "bun run test",
-    "lint:check": "oxlint src/pages/dag tests vite.config.dag.ts",
-    "format:check": "oxfmt --check src/pages/dag tests vite.config.dag.ts"
+    "lint:check": "oxlint src/pages tests manifest.firefox.ts vite.config.dag.ts",
+    "format:check": "oxfmt --check src/pages tests manifest.firefox.ts vite.config.dag.ts"
   },
   "dependencies": {
     "@radix-ui/react-collapsible": "^1.2.3",

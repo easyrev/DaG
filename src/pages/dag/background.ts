@@ -5,7 +5,8 @@ import { refreshUsage } from './manual-usage';
 import { migrateAccountFolders, transactBucket } from './buckets';
 import type { FolderChange } from './folders';
 import { handleDraft, type DraftOperation } from './draft-operations';
-import { putPacket, removePacket } from './packets';
+import { openOutputTab, forgetOutputTab } from '../shared/output-tab';
+import { chatSite } from '../shared/sites';
 import { renderAnswer } from './offscreen';
 import type { ExportMessage, Packet } from './extract';
 const languageReady = watchLanguage();
@@ -26,6 +27,17 @@ async function handle(msg: Record<string, unknown>, sender: chrome.runtime.Messa
   ) {
     await connectTab(msg.tabId);
     return true;
+  }
+  // ChatGPT is allowed to render exports only. Keep Gemini's account and draft
+  // operations behind their original origin check.
+  if (sender.id === chrome.runtime.id && sender.tab?.id && chatSite(sender.url) === 'chatgpt') {
+    if (msg.kind === 'image') return renderAnswer(msg.message as ExportMessage, 'ChatGPT');
+    if (msg.kind === 'output')
+      return openOutputTab(
+        { ...(msg.packet as Packet), assistant: 'ChatGPT' },
+        chrome,
+        sender.tab.windowId,
+      );
   }
   if (
     sender.id !== chrome.runtime.id ||
@@ -76,20 +88,8 @@ async function handle(msg: Record<string, unknown>, sender: chrome.runtime.Messa
       });
     case 'image':
       return renderAnswer(msg.message as ExportMessage);
-    case 'output': {
-      const id = crypto.randomUUID();
-      await putPacket(id, msg.packet as Packet);
-      try {
-        const tab = await chrome.tabs.create({
-          url: chrome.runtime.getURL('src/pages/dag/output.html') + '#' + id,
-        });
-        if (tab.id) await chrome.storage.session.set({ ['dagPacket:' + tab.id]: id });
-      } catch (e) {
-        await removePacket(id);
-        throw e;
-      }
-      return true;
-    }
+    case 'output':
+      return openOutputTab(msg.packet as Packet, chrome);
     case 'complete': {
       if (!(await chrome.permissions.contains({ permissions: ['notifications'] }))) return false;
       bindNotificationClick();
@@ -117,11 +117,8 @@ chrome.runtime.onInstalled.addListener(() => {
   void connectOpenTabs();
 });
 chrome.tabs.onRemoved.addListener((id) => {
-  const key = 'dagPacket:' + id;
-  void chrome.storage.session.get(key).then(async (v) => {
-    if (v[key]) await removePacket(v[key]);
-    await chrome.storage.session.remove([key, 'dagPending:' + id]);
-  });
+  void forgetOutputTab(id, chrome);
+  void chrome.storage.session.remove('dagPending:' + id);
 });
 function returnToAnswer(id: string) {
   const m = /^dag-answer:(\d+)$/.exec(id);

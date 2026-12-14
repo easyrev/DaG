@@ -1,0 +1,67 @@
+/* Claude's transcript and composer inherit this measure from the chat column. */
+@media screen {
+  [data-testid='chat-column'] {
+    --transcript-width: var(--dag-claude-width, 830px) !important;
+  }
+
+  [data-testid='transcript-list'],
+  [data-testid='chat-column'][class*='max-w-'],
+  :is(main, [role='main'], [data-testid='chat-column'])
+    .mx-auto[class*='max-w-']:has(
+      [data-testid='user-message'],
+      [data-testid='assistant-message'],
+      .font-claude-response,
+      [data-testid='chat-input']
+    ) {
+    box-sizing: border-box;
+    max-width: min(100%, var(--dag-claude-width, 830px)) !important;
+    width: 100%;
+    margin-inline: auto;
+  }
+}
+
+/* The composer and the Artifact pane also contain prose, so scope reading
+   typography to Claude's message containers. */
+@media screen {
+  :where(
+      main,
+      [role='main'],
+      [data-testid='chat-column'],
+      [data-testid='transcript-list'],
+      [data-autoscroll-container]
+    )
+    :is(
+      [data-testid='user-message'],
+      [data-testid='assistant-message'],
+      div.font-claude-response,
+      [data-is-streaming]
+    ) {
+    &,
+    :is(.cds-user-message-body, .standard-markdown, p, li, blockquote, td, th) {
+      font-size: var(--dag-body, 16px) !important;
+      line-height: var(--dag-line, 1.6) !important;
+    }
+
+    :is(h1, h2, h3, h4, h5, h6) {
+      --dag-level: 0;
+      font-size: calc(
+        var(--dag-body, 16px) * (1 + (var(--dag-heading, 1.25) - 1) * var(--dag-level))
+      ) !important;
+      font-weight: 650 !important;
+      line-height: 1.35 !important;
+      margin-block: 1.05em 0.35em !important;
+    }
+    h1 {
+      --dag-level: 1;
+    }
+    h2 {
+      --dag-level: 0.65;
+    }
+    h3 {
+      --dag-level: 0.35;
+    }
+    :is(h1, h2, h3, h4, h5, h6) :is(span, strong, b, a) {
+      font-size: inherit !important;
+    }
+  }
+}

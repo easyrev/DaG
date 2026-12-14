@@ -19,7 +19,7 @@ async function main() {
       ),
     );
   document.title = packet.title;
-  const el = paper(document, packet.title, packet.messages);
+  const el = paper(document, packet.title, packet.messages, packet.assistant);
   document.querySelector('main')!.append(el);
   b.disabled = false;
   b.textContent =

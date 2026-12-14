@@ -1,5 +1,8 @@
 {
   "description": {
-    "message": "面向 Gemini Web 的本地優先資料夾工作區、即時閱讀排版、防丟草稿與多格式無損匯出擴充功能。"
+    "message": "為 ChatGPT 和 Gemini 提供閱讀排版、提問目錄、時間戳記與對話匯出，另支援 Gemini 資料夾與草稿保護。"
+  },
+  "firefoxDescription": {
+    "message": "為 Claude 和 ChatGPT 提供閱讀排版、提問目錄、訊息時間戳記與對話匯出。"
   }
 }
