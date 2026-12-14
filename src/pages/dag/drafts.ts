@@ -1,4 +1,5 @@
 import { uiText } from './locale';
+import { draftRecovery } from './draft-recovery';
 import { readSelection, applySelection, sameSelection } from './draft-selection';
 import { request } from './bridge';
 import { extractConversationIdFromHref } from './identity';
@@ -18,11 +19,14 @@ import { notice } from './ui';
 
 const DEBOUNCE_MS = 160;
 const MAX_WAIT_MS = 1500;
+const HOST_RESET_WINDOW_MS = 1000;
 const SEND_CONFIRM_TIMEOUT_MS = 6000;
 const SLOT_PREFIX = 'dag:draft-slot:';
 const STREAM_SEND_EVENT = 'dag-stream-send';
 
 const norm = (t: string) => t.replace(/\s+/g, ' ').trim();
+const hasEmbeddedContent = (target: HTMLElement) =>
+  Boolean(target.querySelector('[contenteditable="false"],img'));
 const stripLeadingMentions = (t: string) =>
   norm(t.replace(/^(?:@[\w.-]+(?:\s+[\w.-]+){0,3}\s+)+/, ''));
 
@@ -57,11 +61,36 @@ interface PendingSubmission {
   before: Set<Element>;
   draft: Draft;
   shown: boolean;
+  cleared: boolean;
   quarantined: boolean;
   streamStarted: boolean;
   destination?: string;
   knownChats: Set<string | null>;
   timeoutId: number;
+}
+
+function replaceComposerText(target: HTMLElement, text: string) {
+  if (target instanceof HTMLTextAreaElement) {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+      target,
+      text,
+    );
+  } else {
+    const lines = text.split('\n').map((line) => {
+      const p = document.createElement('p');
+      if (line) p.textContent = line;
+      else p.append(document.createElement('br'));
+      return p;
+    });
+    target.replaceChildren(...lines);
+  }
+  target.dispatchEvent(
+    new InputEvent('input', {
+      bubbles: true,
+      inputType: text ? 'insertText' : 'deleteContentBackward',
+      data: text || null,
+    }),
+  );
 }
 
 export function watchDrafts(account: () => string | null, signal: AbortSignal) {
@@ -75,6 +104,10 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
   let promotion: { key: string; done: Promise<unknown> } | undefined;
   let selectionOnly = false;
   let compositionStart: string | undefined;
+  let carried: { key: string; text: string } | undefined;
+  let recent: { key: string; sent: Draft; until: number; shown: boolean } | undefined;
+  let retryResetUntil = 0;
+  let navigatingUntil = 0;
   let bound: HTMLElement | undefined,
     key = '',
     edited = false,
@@ -92,6 +125,7 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     pendingSelection: [number, number] | undefined;
 
   const submissions = new Map<string, PendingSubmission>();
+  const recovery = draftRecovery(account, signal, putBack);
 
   const scope = () => {
     const a = account();
@@ -167,6 +201,30 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     submissions.delete(sub.id);
   }
 
+  function forgetCopy(sub: PendingSubmission) {
+    void request('draft', { op: 'forget', key: sub.key, expected: sub.draft }).catch(() => {});
+  }
+
+  function finishPending(sub: PendingSubmission, announce: boolean) {
+    confirmSubmission(sub);
+    if (!submissions.has(sub.id)) return;
+    // Enter may be consumed by a suggestion menu without ever sending the draft.
+    if (
+      !sub.shown &&
+      !sub.cleared &&
+      !sub.streamStarted &&
+      key === sub.key &&
+      scope() === sub.key &&
+      bound?.isConnected &&
+      composerText(bound) === sub.draft.text
+    ) {
+      forgetCopy(sub);
+    } else {
+      quarantineSubmission(sub, announce);
+    }
+    removeSubmission(sub);
+  }
+
   function quarantineSubmission(sub: PendingSubmission, announceIfUnconfirmed = false) {
     if (sub.quarantined) return;
     sub.quarantined = true;
@@ -176,34 +234,36 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     if (key === sub.key && last?.at === sub.draft.at && last.writer === sub.draft.writer) {
       last = undefined;
     }
-    if (sub.isNew) {
-      const done = request<{ slot?: string } | undefined>('draft', {
-        op: 'quarantine',
-        key: sub.key,
-        hint: slotHint(sub.key),
-        expected: sub.draft,
-        value: { text: '', at: now(), writer },
+    const done = request<{ slot?: string; backedUp: boolean }>('draft', {
+      op: 'quarantine',
+      key: sub.key,
+      hint: slotHint(sub.key),
+      expected: sub.draft,
+      value: { text: '', at: now(), writer },
+    })
+      .then(({ slot, backedUp }) => {
+        rememberSlotHint(sub.account, slot);
+        if (
+          !signal.aborted &&
+          announceIfUnconfirmed &&
+          !sub.shown &&
+          backedUp &&
+          account() === sub.account
+        ) {
+          notice(uiText('Send unconfirmed. A copy was saved.', '发送未确认，已保留副本'), {
+            label: uiText('View copy', '查看副本'),
+            run: () => account() === sub.account && recovery.open(),
+          });
+        }
       })
-        .then((res) => {
-          rememberSlotHint(sub.account, res?.slot);
-        })
-        .catch(() => {
-          void write(sub.key, { text: '', at: now(), writer }, sub.draft).catch(() => {});
-        });
+      .catch(() => {
+        if (!signal.aborted) notice(uiText('Could not update the draft', '草稿暂未更新'));
+      });
+    if (sub.isNew) {
       promotion = { key: sub.key, done };
       void done.finally(() => {
         if (promotion?.done === done) promotion = undefined;
       });
-    } else if (!sub.shown) {
-      void write(sub.key, { text: '', at: now(), writer }, sub.draft).catch(() => {});
-    }
-    if (announceIfUnconfirmed && !sub.shown) {
-      notice(
-        uiText(
-          'Send not confirmed — saved in “Recover unconfirmed messages”',
-          '发送未确认，副本已保存在「找回待确认的消息」',
-        ),
-      );
     }
   }
 
@@ -211,9 +271,12 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     if (!bound || !key || key !== currentKey || restore) return;
     const value = composerText(bound);
     if (last?.text === value) return;
-    if (!value && last && hasActiveSubmissionForKey(key, last)) return;
+    if (!value && hasActiveSubmissionForKey(key, last)) return;
     selectionOnly = false;
     edited = true;
+    carried = undefined;
+    retryResetUntil = 0;
+    navigatingUntil = 0;
     needsRestore = false;
     restoring = false;
     pendingSelection = undefined;
@@ -235,15 +298,27 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
   }
 
   function attempt() {
+    if (composing || restore) return;
     sync();
     const target = bound ?? editor();
     const k = scope();
     if (!target || !k || k !== key) return;
     const value = composerText(target);
     if (!norm(value)) return;
+    restoreToken++;
+    needsRestore = restoring = false;
+    retryResetUntil = 0;
+    carried = undefined;
+    pendingSelection = undefined;
+    recent = undefined;
     flush();
     for (const existing of submissions.values()) {
-      if (existing.key === key && !existing.quarantined && existing.draft.text === value) {
+      if (
+        existing.key === key &&
+        !existing.cleared &&
+        !existing.quarantined &&
+        existing.draft.text === value
+      ) {
         // Deduplicate paired send events (e.g. Enter keydown followed by form submit or button click).
         return;
       }
@@ -255,7 +330,9 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
         ? { text: value, at: now(), writer, selection }
         : { text: value, at: now(), writer };
       last = snapshot;
-      void write(key, snapshot);
+      void write(key, snapshot).catch(() =>
+        notice(uiText('Draft could not be saved', '草稿暂未保存')),
+      );
     }
     for (const existing of [...submissions.values()]) {
       if (existing.key === key) {
@@ -271,6 +348,7 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
       account: key.split(':draft:')[0],
       isNew: key.endsWith(':draft:new'),
       shown: false,
+      cleared: false,
       quarantined: false,
       streamStarted: false,
       knownChats: new Set<string | null>(
@@ -285,14 +363,24 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
       timeoutId: window.setTimeout(() => {
         const activeSub = submissions.get(id);
         if (!activeSub) return;
-        quarantineSubmission(activeSub, !activeSub.shown);
-        removeSubmission(activeSub);
+        finishPending(activeSub, true);
       }, SEND_CONFIRM_TIMEOUT_MS),
     };
     submissions.set(id, sub);
     void request('draft', { op: 'remember', key, expected: snapshot }).catch(() =>
       notice(uiText('Could not save the message awaiting confirmation', '待确认的消息暂未保存')),
     );
+  }
+
+  function noteReset(pending: PendingSubmission) {
+    pending.cleared = true;
+    // A second message may have exactly the same text. Give it a fresh revision.
+    if (
+      key === pending.key &&
+      last?.at === pending.draft.at &&
+      last.writer === pending.draft.writer
+    )
+      last = undefined;
   }
 
   function confirmSubmission(pending: PendingSubmission) {
@@ -320,10 +408,23 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
       pending.destination = destination;
     }
     if (!pending.shown || destination) {
+      const current = editor();
+      const text = composerText(current);
+      if (current && !text) noteReset(pending);
+      const editorCleared = pending.cleared || text !== pending.draft.text;
+      if (!pending.shown && !editorCleared) return;
+      if (!pending.shown) {
+        // The new thread URL can arrive before its first question bubble.
+        recent = {
+          key: k,
+          sent: pending.draft,
+          until: performance.now() + SEND_CONFIRM_TIMEOUT_MS,
+          shown: false,
+        };
+      }
       const questions = [...document.querySelectorAll<HTMLElement>(questionSelector)].filter(
         (e) => !e.parentElement?.closest(questionSelector),
       );
-      const editorCleared = composerText(editor()) !== pending.draft.text;
       const added = questions.some(
         (e) =>
           !pending.before.has(e) &&
@@ -339,18 +440,17 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
         pending.streamStarted &&
         editorCleared &&
         questions.some((e) => !pending.before.has(e));
-      if (
-        (!added && !streamConfirmedNewChat) ||
-        (pending.isNew && questions.length !== 1) ||
-        (!pending.shown && !editorCleared)
-      )
-        return;
+      if ((!added && !streamConfirmedNewChat) || (pending.isNew && questions.length !== 1)) return;
     }
+    recent = {
+      key: k,
+      sent: pending.draft,
+      until: performance.now() + SEND_CONFIRM_TIMEOUT_MS,
+      shown: true,
+    };
     if (!pending.shown) {
       pending.shown = true;
-      void request('draft', { op: 'forget', key: pending.key, expected: pending.draft }).catch(
-        () => {},
-      );
+      forgetCopy(pending);
       flush();
       if (
         key === pending.key &&
@@ -367,7 +467,7 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     if (pending.isNew && !pending.quarantined) {
       pending.quarantined = true;
       flush();
-      const done = request<{ slot?: string } | undefined>('draft', {
+      const done = request<{ slot?: string; moved?: Draft }>('draft', {
         op: 'promote',
         key: pending.key,
         hint: slotHint(pending.key),
@@ -378,8 +478,13 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
       promotion = { key: k, done };
       void done
         .then((res) => {
-          rememberSlotHint(pending.account, res?.slot);
-          if (!signal.aborted && !edited && key === k && bound && !composerText(bound)) {
+          rememberSlotHint(pending.account, res.slot);
+          if (signal.aborted || edited || key !== k || !bound || key !== scope()) return;
+          const text = composerText(bound);
+          if (res.moved && text === res.moved.text) {
+            last = res.moved;
+            needsRestore = false;
+          } else if (!text && !restoring) {
             needsRestore = true;
             sync();
           }
@@ -391,75 +496,155 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     }
   }
 
-  function confirmAll() {
-    for (const sub of [...submissions.values()]) {
-      confirmSubmission(sub);
+  function display(target: HTMLElement, draft?: Draft) {
+    restore = true;
+    try {
+      const text = draft?.text ?? '';
+      replaceComposerText(target, text);
+      last = draft;
+      const selection: [number, number] = draft?.selection ?? [text.length, text.length];
+      if (target instanceof HTMLTextAreaElement || document.activeElement === target) {
+        applySelection(target, selection, text.length);
+        pendingSelection = undefined;
+      } else {
+        pendingSelection = text ? selection : undefined;
+      }
+    } finally {
+      restore = false;
     }
   }
 
-  function beginRestore(target: HTMLElement, targetKey: string) {
+  function putBack(copy: Draft) {
+    if (signal.aborted || !copy.text) return false;
+    sync();
+    const target = bound;
+    const current = key;
+    if (
+      !target ||
+      !current ||
+      composing ||
+      restoring ||
+      needsRestore ||
+      hasActiveSubmissionForKey(current) ||
+      composerText(target) ||
+      hasEmbeddedContent(target)
+    )
+      return false;
+
+    const end = copy.text.length;
+    const draft: Draft = { text: copy.text, at: now(), writer, selection: [end, end] };
+    flush();
+    display(target, draft);
+    edited = true;
+    retryResetUntil = 0;
+    void write(current, draft).catch(() =>
+      notice(uiText('Draft could not be saved', '草稿暂未保存')),
+    );
+    // The modal makes the editor inert until its click handler closes the dialog.
+    queueMicrotask(() => {
+      if (
+        !signal.aborted &&
+        target === bound &&
+        target.isConnected &&
+        current === scope() &&
+        last === draft &&
+        composerText(target) === draft.text
+      ) {
+        target.focus({ preventScroll: true });
+        if (document.activeElement === target) applySelection(target, draft.selection, end);
+      }
+    });
+    return true;
+  }
+
+  async function beginRestore(target: HTMLElement, targetKey: string, retry = false) {
     needsRestore = false;
     restoring = true;
     const token = ++restoreToken;
-    void read(targetKey)
-      .then((saved) => {
-        if (token === restoreToken) restoring = false;
-        if (token === restoreToken && composing) needsRestore = true;
-        if (
-          !saved?.text ||
-          signal.aborted ||
-          token !== restoreToken ||
-          target !== bound ||
-          key !== scope() ||
-          key !== targetKey ||
-          edited ||
-          composing ||
-          composerText(target) ||
-          hasActiveSubmissionForKey(key)
-        )
-          return;
-        restore = true;
-        try {
-          if (target instanceof HTMLTextAreaElement) {
-            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
-              target,
-              saved.text,
-            );
-          } else {
-            const lines = saved.text.split('\n').map((t) => {
-              const p = document.createElement('p');
-              if (t) p.textContent = t;
-              else p.append(document.createElement('br'));
-              return p;
-            });
-            target.replaceChildren(...lines);
-          }
-          target.dispatchEvent(
-            new InputEvent('input', { bubbles: true, inputType: 'insertText', data: saved.text }),
-          );
-          if (saved.selection) {
-            if (target instanceof HTMLTextAreaElement || document.activeElement === target) {
-              applySelection(target, saved.selection, saved.text.length);
-              pendingSelection = undefined;
-            } else {
-              pendingSelection = saved.selection;
-            }
-          }
-          last = saved;
-        } finally {
-          restore = false;
-        }
-      })
-      .catch(() => {
-        if (token === restoreToken) restoring = false;
-      });
+    const previous = carried;
+    try {
+      // Let Gemini finish switching a reused editor. Replace only an unchanged
+      // draft whose text is safely stored under the previous conversation.
+      if (previous) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        if (signal.aborted || token !== restoreToken || edited || scope() !== targetKey) return;
+        if (composerText(target) && (await read(previous.key))?.text !== previous.text) return;
+      }
+      const saved = await read(targetKey);
+      if (
+        signal.aborted ||
+        token !== restoreToken ||
+        target !== bound ||
+        !target.isConnected ||
+        key !== scope() ||
+        key !== targetKey ||
+        edited ||
+        hasActiveSubmissionForKey(key)
+      )
+        return;
+      if (composing) {
+        needsRestore = true;
+        return;
+      }
+      const text = composerText(target);
+      carried = undefined;
+      if ((text && text !== previous?.text) || hasEmbeddedContent(target)) {
+        needsRestore = true;
+        return;
+      }
+      if (!saved?.text && !text) return;
+      display(target, saved);
+      // A second host initialization can wipe the restored DOM. Retry once,
+      // during initial hydration only, and yield immediately to real edits.
+      if (!retry && saved?.text) retryResetUntil = performance.now() + HOST_RESET_WINDOW_MS;
+    } catch {
+      // Keep the editor intact on a failed read.
+    } finally {
+      if (token === restoreToken) restoring = false;
+    }
   }
 
-  function sync(next = editor()) {
-    confirmAll();
+  // Gemini can reset the composer again or replay the submitted text after
+  // the user has started the next message. Never undo actual input or IME.
+  function repairAfterSend(target: HTMLElement) {
+    if (!recent || composing || restoring || restore || !target.isConnected) return;
+    const { sent, shown } = recent;
+    const text = composerText(target);
+    if (text === (last?.text ?? '') || (text && text !== sent.text)) return;
+    if (last?.at === sent.at && last.writer === sent.writer) return;
+    if (!shown && !last?.text) return;
+    if (hasEmbeddedContent(target)) return;
+    recent = undefined;
+    display(target, last);
+  }
+
+  function sync(next = editor(), userInput = false) {
+    recovery.sync();
     const nextKey = scope();
+    const sending = key !== nextKey && hasActiveSubmissionForKey(key);
+    // The observer handles newly rendered turns. Don't scan the transcript
+    // synchronously on every keystroke of a follow-up while a send is pending.
+    if (!userInput || key !== nextKey || next !== bound) {
+      for (const sub of submissions.values()) confirmSubmission(sub);
+    } else if (submissions.size && next && !composerText(next)) {
+      for (const sub of submissions.values()) if (sub.key === key) noteReset(sub);
+    }
+    if (recent && (recent.key !== nextKey || recent.until <= performance.now())) recent = undefined;
     if (next !== bound || key !== nextKey) {
       flush();
+      const previous = last?.text ? { key, text: last.text } : carried;
+      carried =
+        next &&
+        next === bound &&
+        previous &&
+        nextKey &&
+        !sending &&
+        !composing &&
+        key.split(':draft:')[0] === nextKey.split(':draft:')[0] &&
+        composerText(next) === previous.text &&
+        !hasEmbeddedContent(next)
+          ? previous
+          : undefined;
       bound = next;
       key = nextKey;
       edited = false;
@@ -469,18 +654,28 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
       pendingSelection = undefined;
       restoreToken++;
       restoring = false;
+      retryResetUntil = 0;
+      navigatingUntil = 0;
       needsRestore = Boolean(next && nextKey);
     }
+    if (bound && recent && !userInput) repairAfterSend(bound);
+    if (carried && bound && !composerText(bound)) {
+      // The host reset the old editor before the next frame. No swap is needed.
+      carried = undefined;
+      needsRestore = true;
+    }
+    const retry = retryResetUntil > performance.now();
     if (
-      needsRestore &&
+      (needsRestore || retry) &&
       bound &&
       key &&
       !edited &&
       !composing &&
-      !composerText(bound) &&
-      !hasActiveSubmissionForKey(key)
+      !hasActiveSubmissionForKey(key) &&
+      (carried || (!composerText(bound) && !hasEmbeddedContent(bound)))
     ) {
-      beginRestore(bound, key);
+      retryResetUntil = 0;
+      void beginRestore(bound, key, retry);
     }
     return nextKey;
   }
@@ -500,8 +695,9 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
   document.addEventListener(
     'compositionstart',
     (e) => {
-      if (!editor()?.contains(e.target as Node)) return;
-      sync();
+      const target = editor();
+      if (!target?.contains(e.target as Node)) return;
+      sync(target, true);
       compositionStart = composerText(bound);
       composing = true;
     },
@@ -510,13 +706,14 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
   document.addEventListener(
     'compositionend',
     (e) => {
-      if (!editor()?.contains(e.target as Node)) return;
+      const target = editor();
+      if (!target?.contains(e.target as Node)) return;
       const originalKey = key;
       const originalEditor = bound;
       const original = compositionStart;
       composing = false;
       compositionStart = undefined;
-      sync();
+      sync(target, true);
       if (
         original !== undefined &&
         originalKey === key &&
@@ -528,14 +725,44 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     { capture: true, signal },
   );
   document.addEventListener(
+    'beforeinput',
+    (e) => {
+      // A paste can replace a silent DOM reset before the next observer pass.
+      if (!submissions.size || !bound?.contains(e.target as Node)) return;
+      for (const sub of submissions.values()) {
+        if (sub.key === key && !sub.cleared && !composerText(bound)) noteReset(sub);
+      }
+    },
+    { capture: true, signal },
+  );
+  document.addEventListener(
     'input',
     (e) => {
       if (restore) return;
       const target = bound?.isConnected && bound.contains(e.target as Node) ? bound : editor();
       if (!target?.contains(e.target as Node)) return;
-      const currentKey = sync(target);
+      const type = e instanceof InputEvent ? e.inputType : '';
+      // Some hosts reset the old composer synchronously in their link handler,
+      // before updating history. This is not a deletion in the outgoing chat.
+      if (navigatingUntil > performance.now() && !e.isTrusted && !type && !composerText(target))
+        return;
+      if (type === 'insertParagraph' || type === 'insertLineBreak') {
+        for (const sub of submissions.values()) {
+          if (sub.key === key && !sub.shown && !sub.cleared && !sub.streamStarted) {
+            forgetCopy(sub);
+            removeSubmission(sub);
+          }
+        }
+      }
+      const currentKey = sync(target, Boolean(type) || e.isTrusted);
       if (composing || (e instanceof InputEvent && e.isComposing)) return;
-      if ((restoring || needsRestore) && !edited && !composerText(bound)) return;
+      if (
+        !type &&
+        !e.isTrusted &&
+        (!last || ((restoring || needsRestore) && !edited)) &&
+        !composerText(bound)
+      )
+        return;
       mark(currentKey);
     },
     { capture: true, signal },
@@ -599,17 +826,31 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     'click',
     (e) => {
       if (!(e.target instanceof Element)) return;
-      if (e.target.closest(sendSelector)) {
-        attempt();
+      const send = e.target.closest(sendSelector);
+      if (send) {
+        if (!e.target.closest(stopSelector) && !send.matches(':disabled,[aria-disabled=true]'))
+          attempt();
         return;
       }
-      if (e.target.closest(newSelector) || e.target.closest('a[href]')) {
+      const newChat = e.target.closest(newSelector);
+      const link = e.target.closest<HTMLAnchorElement>('a[href]');
+      if (
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        !e.altKey &&
+        link?.target !== '_blank' &&
+        (newChat || (link?.origin === location.origin && extractConversationIdFromHref(link.href)))
+      ) {
+        flush();
+        navigatingUntil = performance.now() + HOST_RESET_WINDOW_MS;
+        retryResetUntil = 0;
         // Navigating away or clicking "New chat" while a new-chat send is in flight
         // immediately quarantines and rotates its slot so the next new chat opens clean.
         for (const sub of [...submissions.values()]) {
           if (sub.isNew) {
             quarantineSubmission(sub, false);
-            if (e.target.closest(newSelector)) {
+            if (newChat) {
               removeSubmission(sub);
               if (key === sub.key) {
                 needsRestore = false;
@@ -636,7 +877,16 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
     },
     { signal },
   );
-  window.addEventListener('pagehide', () => flush(), { signal });
+  window.addEventListener(
+    'pagehide',
+    (event) => {
+      flush();
+      if (!event.persisted) {
+        for (const sub of submissions.values()) finishPending(sub, false);
+      }
+    },
+    { signal },
+  );
   signal.addEventListener('abort', () => {
     for (const sub of submissions.values()) clearTimeout(sub.timeoutId);
     submissions.clear();
@@ -644,10 +894,24 @@ export function watchDrafts(account: () => string | null, signal: AbortSignal) {
   });
   return {
     sync,
+    recovery,
     canSkipMutation(target: Node, record?: Pick<MutationRecord, 'addedNodes' | 'removedNodes'>) {
       // Gemini can clear the editor after mounting the sent turn, without firing input.
-      if (submissions.size || needsRestore || !bound?.isConnected) return false;
-      if (bound.contains(target)) return true;
+      if (needsRestore || !bound?.isConnected) return false;
+      if (bound.contains(target)) {
+        if (submissions.size)
+          return Boolean(
+            last?.text &&
+            composerText(bound) === last.text &&
+            !hasActiveSubmissionForKey(key, last),
+          );
+        if (recent && recent.until > performance.now()) {
+          const text = composerText(bound);
+          if (text !== (last?.text ?? '') && (!text || text === recent.sent.text)) return false;
+        }
+        return retryResetUntil <= performance.now() || Boolean(composerText(bound));
+      }
+      if (submissions.size) return false;
       const el = target instanceof Element ? target : target.parentElement;
       if (
         (document.activeElement === bound || bound.contains(document.activeElement)) &&

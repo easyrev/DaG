@@ -1,5 +1,13 @@
 import { uiText } from './locale';
-import { editor, modelSelector, newChat, newSelector, textOf, waitFor } from './gemini';
+import {
+  editor,
+  eventEditor,
+  modelSelector,
+  newChat,
+  newSelector,
+  textOf,
+  waitFor,
+} from './gemini';
 import {
   THINKING_LEVELS,
   defaultTierLabel,
@@ -690,7 +698,7 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
     }
     if (
       (e.type === 'input' || e.type === 'paste' || e.type === 'compositionstart') &&
-      editor()?.contains(e.target)
+      eventEditor(e.target)
     ) {
       manual = true;
       generation++;
@@ -705,9 +713,7 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
     'keydown',
     (e) => {
       if (!e.isTrusted || !document.documentElement.hasAttribute(SILENT_MENU_ATTR)) return;
-      const inEditor = Boolean(
-        document.activeElement && editor()?.contains(document.activeElement),
-      );
+      const inEditor = Boolean(eventEditor(document.activeElement));
       if (e.key === 'Escape' || (inEditor && isEditorTypingKey(e))) {
         manual = true;
         generation++;
@@ -933,9 +939,10 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
       userTouchedMenu = false;
       clearSilentMode();
     }
+    if (!acct || !newChat() || tried || manual || busy) return;
     const t = trigger();
-    if (!acct || !newChat() || tried || manual || busy || !isLiveControlReady(t) || !editor())
-      return;
+    const composer = editor();
+    if (!isLiveControlReady(t) || !composer) return;
     if (cachedModel === null) {
       tried = true;
       return;
@@ -944,7 +951,7 @@ export function manageModel(getAccount: () => string | null, signal: AbortSignal
       tried = true;
       return;
     }
-    if (cachedModel && !isMenuOpen(t) && !hasBlockingDialog() && !textOf(editor()!)) {
+    if (cachedModel && !isMenuOpen(t) && !hasBlockingDialog() && !textOf(composer)) {
       // Pre-paint cloak when cachedModel is already warm in memory so the wrong default model
       // name never flashes for even a single frame.
       enterSilentMode(true);

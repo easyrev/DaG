@@ -102,22 +102,8 @@ section[data-test-id='model-response']
   font-size: var(--dag-body) !important;
 }
 
-::highlight(dag-jump) {
-  background-color: light-dark(rgb(26 115 232 / 20%), rgb(138 180 248 / 28%));
-  color: inherit;
-}
-
 [data-dag-source-hidden] {
   display: none !important;
-}
-
-:is(
-  user-query,
-  section[data-test-id='user-query'],
-  [data-message-author-role='user'],
-  article[data-author='user']
-) {
-  scroll-margin-block-start: 72px;
 }
 
 /* Click-to-copy math formulas */

@@ -980,6 +980,10 @@ select {
   text-align: start;
 }
 
+.export-card-wide {
+  grid-column: 1 / -1;
+}
+
 .export-card:hover:not(:disabled) {
   background: var(--accent-soft);
   border-color: var(--accent);
@@ -1224,6 +1228,14 @@ select {
   box-shadow: var(--shadow-md);
   z-index: 2147483600;
   max-width: 80vw;
+}
+
+.notice button {
+  margin-inline-start: 8px;
+  padding-block: 2px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* ── Message Timestamps ── */

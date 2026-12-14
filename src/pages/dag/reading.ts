@@ -16,31 +16,38 @@ export function readingValue(setting: ReadingSetting, stored: unknown): number {
 
 // Subscribe before the initial read. A newer change to one setting must not
 // be undone by the snapshot (or suppress loading the other settings).
-export function watchReading(apply: (setting: ReadingSetting, value: number) => void): () => void {
+export function watchReading(
+  apply: (setting: ReadingSetting, value: number) => void,
+  settings: readonly ReadingSetting[] = readingSettings,
+  storage = chrome.storage,
+  prefix = '',
+): () => void {
   const changed = new Set<ReadingSetting>();
   let active = true;
   const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
     if (area !== 'local') return;
-    for (const setting of readingSettings) {
-      const change = changes[readingControls[setting].key];
+    for (const setting of settings) {
+      const change = changes[prefix + readingControls[setting].key];
       if (change) {
         changed.add(setting);
         apply(setting, readingValue(setting, change.newValue));
       }
     }
   };
-  chrome.storage.onChanged.addListener(listener);
-  void chrome.storage.local
-    .get(readingSettings.map((s) => readingControls[s].key))
-    .then((stored) => {
-      if (!active) return;
-      for (const setting of readingSettings) {
-        if (!changed.has(setting))
-          apply(setting, readingValue(setting, stored[readingControls[setting].key]));
-      }
-    });
+  storage.onChanged.addListener(listener);
+  void storage.local.get(settings.map((s) => prefix + readingControls[s].key)).then((stored) => {
+    if (!active) return;
+    for (const setting of settings) {
+      if (!changed.has(setting))
+        apply(setting, readingValue(setting, stored[prefix + readingControls[setting].key]));
+    }
+  });
   return () => {
     active = false;
-    chrome.storage.onChanged.removeListener(listener);
+    try {
+      storage.onChanged.removeListener(listener);
+    } catch {
+      /* Extension context invalidated after reload. */
+    }
   };
 }

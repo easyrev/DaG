@@ -37,15 +37,20 @@ export function handleDraft(message: DraftOperation, tab: number) {
       return { slot, draft };
     }
     if (message.op === 'quarantine') {
-      if (!slot || !message.expected || !message.value) return { slot };
-      const current = (await chrome.storage.local.get(key))[key] as Draft | undefined;
-      const cleared = await saveDraft(key, message.value, message.expected);
-      if (!cleared && current?.text) {
-        // Keep the active slot bound when the user already wrote a newer unsent draft into it.
-        return { slot };
+      const expected = message.expected;
+      if (!expected || !message.value) return { slot };
+      // A failed recovery write must never cost the user the only saved copy.
+      // Check it under the same account lock, including during page unload.
+      const copies = recoveryKey(account);
+      const rows = await chrome.storage.local.get([key, copies]);
+      const backedUp = ((rows[copies] ?? []) as Draft[]).some(
+        (d) => d.at === expected.at && d.writer === expected.writer,
+      );
+      if (rows[key]?.text && (!backedUp || !(await saveDraft(key, message.value, expected)))) {
+        // Also retain the slot when it already holds a newer follow-up.
+        return { slot, backedUp };
       }
-      const nextSlot = await rotateTabDraftSlot(account, tab);
-      return { slot: nextSlot };
+      return { slot: slot && (await rotateTabDraftSlot(account, tab)), backedUp };
     }
     if (message.op === 'promote') {
       const destination = message.destination;
@@ -62,6 +67,7 @@ export function handleDraft(message: DraftOperation, tab: number) {
       const rows = await chrome.storage.local.get([key, target]);
       const source = rows[key] as Draft | undefined;
       const existing = rows[target] as Draft | undefined;
+      let moved: Draft | undefined;
       if (source && source.at <= message.value.at) {
         // A later edit in the established thread wins. Commit the transfer and
         // retire the temporary copy in one atomic storage write so an interrupted
@@ -70,12 +76,13 @@ export function handleDraft(message: DraftOperation, tab: number) {
         const changes: Record<string, Draft> = { [key]: message.value };
         if (source.text && !sent && (!existing || existing.at < source.at)) {
           changes[target] = source;
+          moved = source;
         }
         await chrome.storage.local.set(changes);
         await syncNewDraftIndex(key, message.value).catch(() => {});
       }
       const nextSlot = await rotateTabDraftSlot(account, tab);
-      return { slot: nextSlot };
+      return { slot: nextSlot, moved };
     }
     if (!message.value) throw Error(uiText('Draft missing', '缺少草稿'));
     return saveDraft(key, message.value, message.expected);

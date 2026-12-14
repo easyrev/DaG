@@ -1169,8 +1169,10 @@ export function createSidebar(
   }
 
   const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+    if (area !== 'local' || !Object.keys(changes).some((key) => key.startsWith('dagFolderData')))
+      return;
     const key = getScope().folder;
-    if (area !== 'local' || !key || !changes[key]) return;
+    if (!key || !changes[key]) return;
     const rawNext = changes[key].newValue;
     if (rawNext) {
       try {

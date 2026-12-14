@@ -2,18 +2,22 @@ import { uiText } from './locale';
 import { hashString } from './account';
 import type { ConversationReference } from './folder-types';
 import { extractConversationIdFromHref } from './identity';
+export { composerText } from './draft-selection';
 export const sideSelector =
   'bard-sidenav,side-navigation-v2,nav[aria-label="Main navigation"],[data-testid="sidebar"]';
 export const questionSelector =
   'user-query,section[data-test-id="user-query"],[data-message-author-role="user"],article[data-author="user"]';
-const answerSelector =
+export const answerSelector =
   'model-response,section[data-test-id="model-response"],[data-message-author-role="assistant"],article[data-author="assistant"],response-container';
 export const editorSelector =
   '[data-test-id="prompt-input"][contenteditable="true"],.ql-editor[contenteditable="true"],[data-testid="chat-input"][contenteditable="true"],rich-textarea [role="textbox"][contenteditable="true"],.input-area textarea';
 export const sendSelector =
   '.send-button button,.send-button-container button,[data-test-id="send-button-container"] button:has(mat-icon[fonticon="arrow_upward"]),[data-test-id="send-button"],button.send-button,button[aria-label="Send message"],button[aria-label="发送消息"],button[aria-label="发送"],button[aria-label="提交"]';
-export const stopSelector =
-  '[data-test-id="stop-response-button"],[data-test-id="stop-button"],button.stop,[aria-label="Stop response"],[aria-label="停止回答"]';
+export const stopLabels = ['Stop response', '停止回答'];
+export const stopSelector = [
+  '[data-test-id="stop-response-button"],[data-test-id="stop-button"],button.stop',
+  ...stopLabels.map((label) => '[aria-label="' + label + '"]'),
+].join(',');
 export const newSelector =
   '[data-test-id="new-chat-button"] a[href],a[data-test-id="new-chat-button"],button[data-test-id="new-chat-button"],a[aria-label="New chat"],a[aria-label="发起新对话"],a[aria-label="新对话"]';
 export const modelSelector =
@@ -38,46 +42,24 @@ const placeholderChatTitles = new Set([
 export const sharedPage = () => /^\/(?:u\/\d+\/)?share\//.test(location.pathname);
 export const chatPage = () => /^\/(?:u\/\d+\/)?(?:app|gem)(?:\/|$)/.test(location.pathname);
 export const newChat = () => /^\/(?:u\/\d+\/)?(?:app\/?)?$/.test(location.pathname);
-export function editor() {
-  return [...document.querySelectorAll<HTMLElement>(editorSelector)].find(
-    (e) =>
-      !e.closest(
-        'immersive-editor,.user-query-container.edit-mode,[role="dialog"],.ql-clipboard',
-      ) && e.isConnected,
+function isComposer(el: HTMLElement) {
+  return (
+    el.isConnected &&
+    !el.closest('immersive-editor,.user-query-container.edit-mode,[role="dialog"],.ql-clipboard')
   );
+}
+// An input event already identifies its editor. Avoid searching the entire chat on each key.
+export function eventEditor(target: EventTarget | null) {
+  const el = target instanceof Element ? target.closest<HTMLElement>(editorSelector) : null;
+  return el && isComposer(el) ? el : undefined;
+}
+export function editor() {
+  return [...document.querySelectorAll<HTMLElement>(editorSelector)].find(isComposer);
 }
 export function textOf(e: HTMLElement) {
   return (e instanceof HTMLTextAreaElement ? e.value : (e.innerText ?? e.textContent ?? ''))
     .replace(/\u200b/g, '')
     .trimEnd();
-}
-function inlineLineText(node: Node): string {
-  if (node.nodeType === Node.TEXT_NODE) return node.nodeValue ?? '';
-  if (node.nodeName === 'BR') return '\n';
-  let out = '';
-  for (let child = node.firstChild; child; child = child.nextSibling) {
-    if (child.nodeName === 'BR' && !child.nextSibling) continue;
-    out += inlineLineText(child);
-  }
-  return out;
-}
-export function composerText(el: HTMLElement | undefined): string {
-  if (!el) return '';
-  if (el instanceof HTMLTextAreaElement) return el.value;
-  if (!el.firstChild) return '';
-  if (
-    el.matches('.ql-editor') &&
-    el.children.length &&
-    [...el.children].every((c) => c.matches('p,div'))
-  ) {
-    return [...el.children]
-      .map((line) => {
-        if (line.childNodes.length === 1 && line.firstChild?.nodeName === 'BR') return '';
-        return inlineLineText(line);
-      })
-      .join('\n');
-  }
-  return el.innerText ?? el.textContent ?? '';
 }
 export function questionText(el: HTMLElement) {
   const lines = [...el.querySelectorAll<HTMLElement>('.query-text-line')];
@@ -253,6 +235,13 @@ export interface Turn {
   body: HTMLElement;
   time: string | null;
 }
+export function turnTime(el: HTMLElement) {
+  const stamp =
+    el.querySelector('time[datetime]')?.getAttribute('datetime') ||
+    el.getAttribute('data-timestamp') ||
+    el.querySelector('[data-message-timestamp]')?.getAttribute('data-message-timestamp');
+  return parseTime(stamp ?? null);
+}
 export function turns(doc: Document = document): Turn[] {
   const nodes = doc.querySelectorAll<HTMLElement>(questionSelector + ',' + answerSelector);
   const duplicates = new Map<string, number>();
@@ -286,16 +275,12 @@ export function turns(doc: Document = document): Turn[] {
     duplicates.set(base, num);
     const id = base + (num > 1 ? '-' + num : '');
     if (user) question = id;
-    const stamp =
-      el.querySelector('time[datetime]')?.getAttribute('datetime') ||
-      el.getAttribute('data-timestamp') ||
-      el.querySelector('[data-message-timestamp]')?.getAttribute('data-message-timestamp');
     result.push({
       id,
       role: user ? 'user' : 'assistant',
       el,
       body,
-      time: parseTime(stamp ?? null),
+      time: turnTime(el),
     });
   }
   return result;

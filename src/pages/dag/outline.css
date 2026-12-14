@@ -66,15 +66,17 @@
   height: 2px;
   border-radius: 9999px;
   background: currentColor;
-  transition:
-    width 160ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    height 140ms ease,
-    background-color 140ms ease;
+  /* Keep the rail's grid stable when the current question changes on scroll. */
+  transform-origin: right center;
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.tick:dir(rtl) {
+  transform-origin: left center;
 }
 
 .marker:is(:hover, :focus-visible, [data-preview]) .tick {
-  width: 17px;
-  height: 2.5px;
+  transform: scale(1.7, 1.25);
 }
 
 .marker[aria-current] {
@@ -82,8 +84,7 @@
 }
 
 .marker[aria-current] .tick {
-  width: 18px;
-  height: 2.5px;
+  transform: scale(1.8, 1.25);
 }
 
 .marker[data-starred] {
@@ -91,12 +92,11 @@
 }
 
 .marker[data-starred] .tick {
-  width: 14px;
-  height: 2.5px;
+  transform: scale(1.4, 1.25);
 }
 
 .marker[data-starred]:is([aria-current], :hover, [data-preview]) .tick {
-  width: 18px;
+  transform: scale(1.8, 1.25);
 }
 
 /* ── HoverCard Timeline Popover Component ── */
@@ -241,5 +241,15 @@
   }
   .marker {
     width: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .markers,
+  .marker,
+  .tick,
+  .preview,
+  .preview[data-gliding] {
+    transition: none;
   }
 }

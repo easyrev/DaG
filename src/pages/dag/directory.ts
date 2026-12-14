@@ -1,6 +1,6 @@
-import { uiText } from './locale';
+import { uiLanguage, uiText } from './locale';
 import { currentId, questionText, sharedPage, turns, type Turn, waitFor } from './gemini';
-import { outlineView, type Entry } from './outline-view';
+import { lastAtOrBefore, outlineView, type Entry } from './outline-view';
 
 export function mergeQuestions(old: Entry[], mounted: Entry[]) {
   const entries = new Map(old.map((v) => [v.id, v])),
@@ -30,12 +30,10 @@ export function directory(account: () => string | null, signal: AbortSignal) {
     route = '',
     fingerprint = '',
     jump = 0,
-    hiTimer = 0,
     frame = 0;
   let starRevision = 0;
   let scroll: Element | null = null;
   const owners = new WeakMap<HTMLElement, Entry & { route: string; key: string }>();
-  const hi = 'dag-jump';
   function storageKey() {
     const a = account() || (sharedPage() ? 'dag:public' : '');
     return a ? a + ':stars:' + (currentId() || location.pathname) : '';
@@ -61,19 +59,14 @@ export function directory(account: () => string | null, signal: AbortSignal) {
     const bounds = global ? null : scroll.getBoundingClientRect();
     const top = Math.max(0, bounds?.top ?? 0),
       bottom = Math.min(innerHeight, bounds?.bottom ?? innerHeight);
-    const line = top + Math.max(0, bottom - top) * 0.33;
-    // DOM order is reading order. A binary search reads only a handful of rects on each scroll.
-    let lo = 0,
-      high = mounted.length;
-    while (lo < high) {
-      const mid = (lo + high) >>> 1;
-      if (mounted[mid].el.getBoundingClientRect().top <= line) lo = mid + 1;
-      else high = mid;
-    }
+    const line = top + Math.max(0, bottom - top) / 3;
     const atEnd =
       scroll.scrollHeight > scroll.clientHeight + 2 &&
       scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 2;
-    view.setActive(mounted[atEnd ? mounted.length - 1 : Math.max(0, lo - 1)].id);
+    const index = atEnd
+      ? mounted.length - 1
+      : lastAtOrBefore(mounted, line, (turn) => turn.el.getBoundingClientRect().top);
+    view.setActive(mounted[Math.max(0, index)].id);
   }
   function schedule() {
     if (!frame && !signal.aborted && mounted.length) frame = requestAnimationFrame(track);
@@ -114,13 +107,7 @@ export function directory(account: () => string | null, signal: AbortSignal) {
           'Gemini 尚未加载这一轮，可先展开更早的记录',
         ),
       );
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    turn.el.scrollIntoView({ block: 'start', behavior: reduced ? 'instant' : 'smooth' });
-    const range = new Range();
-    range.selectNodeContents(turn.body);
-    CSS.highlights.set(hi, new Highlight(range));
-    clearTimeout(hiTimer);
-    hiTimer = window.setTimeout(() => CSS.highlights.delete(hi), 2200);
+    view.jumpTo(turn.el, turn.body);
     schedule();
   }
   function setStars(value: unknown) {
@@ -140,19 +127,17 @@ export function directory(account: () => string | null, signal: AbortSignal) {
   signal.addEventListener('abort', () => {
     if (chrome.runtime?.id) chrome.storage.onChanged.removeListener(changed);
     jump++;
-    clearTimeout(hiTimer);
     cancelAnimationFrame(frame);
-    CSS.highlights.delete(hi);
     view.resetRail();
     view.el.remove();
   });
-  return (all: Turn[], enabled = true) => {
+  function sync(all: Turn[], enabled = true) {
     if (!enabled) {
       jump++;
-      clearTimeout(hiTimer);
       cancelAnimationFrame(frame);
       frame = 0;
-      CSS.highlights.delete(hi);
+      mounted = [];
+      rebind(null);
       view.resetRail();
       view.el.remove();
       return;
@@ -168,7 +153,6 @@ export function directory(account: () => string | null, signal: AbortSignal) {
       view.resetRail();
       fingerprint = '';
       jump++;
-      CSS.highlights.delete(hi);
       const revision = ++starRevision;
       if (key)
         void chrome.storage.local.get(key).then((v) => {
@@ -197,17 +181,18 @@ export function directory(account: () => string | null, signal: AbortSignal) {
     }
     if (previous !== mounted[0]?.el || (scroll && !scroll.contains(previous ?? null)))
       rebind(mounted[0] ? viewport(mounted[0].el) : null);
-    const mark = JSON.stringify(list);
+    const mark = uiLanguage() + JSON.stringify(list);
     if (mark !== fingerprint) {
       fingerprint = mark;
       entries = mergeQuestions(entries, list);
       view.update(entries, stars);
     }
-    if (entries.length && !view.el.isConnected) document.body.append(view.el);
-    if (!entries.length) {
+    if (entries.length) view.mount();
+    else {
       view.resetRail();
       view.el.remove();
     }
     schedule();
-  };
+  }
+  return Object.assign(sync, { schedule });
 }

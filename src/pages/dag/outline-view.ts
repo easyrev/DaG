@@ -1,7 +1,8 @@
 import { uiText } from './locale';
+import './outline-jump.css';
 import { createOutlinePopover } from './outline-popover';
 import css from './outline.css?inline';
-import { button, node, run, surface } from './ui';
+import { button, dark, node, run, surface } from './ui';
 
 export interface Entry {
   id: string;
@@ -10,6 +11,18 @@ export interface Entry {
 
 const sheet = new CSSStyleSheet();
 sheet.replaceSync(css);
+
+// Rows are in reading order. Only probe a logarithmic number of boxes per frame.
+export function lastAtOrBefore<T>(items: T[], line: number, position: (item: T) => number) {
+  let low = 0;
+  let high = items.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (position(items[mid]) <= line) low = mid + 1;
+    else high = mid;
+  }
+  return low - 1;
+}
 
 export function outlineView(
   go: (id: string) => Promise<void>,
@@ -41,9 +54,38 @@ export function outlineView(
 
   rail.addEventListener('scroll', () => popover.reposition(), { passive: true });
 
+  let highlightTimer = 0;
+  function clearHighlight() {
+    if (!highlightTimer) return;
+    clearTimeout(highlightTimer);
+    highlightTimer = 0;
+    CSS.highlights.delete('dag-jump');
+  }
+
+  function jumpTo(el: HTMLElement, body = el) {
+    el.scrollIntoView({
+      block: 'start',
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    });
+    if (typeof Highlight === 'undefined' || !globalThis.CSS?.highlights) return;
+    clearHighlight();
+    const range = new Range();
+    range.selectNodeContents(body);
+    CSS.highlights.set('dag-jump', new Highlight(range));
+    highlightTimer = window.setTimeout(clearHighlight, 2200);
+  }
+
   function resetRail() {
+    clearHighlight();
     popover.hideImmediate();
     rail.scrollTop = 0;
+  }
+
+  function mount() {
+    if (s.el.isConnected) return;
+    // A disabled or empty rail can outlive a change to the page's color scheme.
+    s.el.toggleAttribute('data-dark', dark());
+    document.body.append(s.el);
   }
 
   function showForId(id: string) {
@@ -124,18 +166,16 @@ export function outlineView(
 
   function setActive(id: string) {
     if (id === active) return;
+    const previewChanged = popover.currentId === active || popover.currentId === id;
     const old = views.get(active);
     old?.mark.removeAttribute('aria-current');
     if (old) old.mark.tabIndex = -1;
     active = id;
     const item = views.get(id);
-    if (!item) {
-      if (popover.currentId) showForId(popover.currentId);
-      return;
-    }
+    if (popover.currentId && previewChanged) showForId(popover.currentId);
+    if (!item) return;
     item.mark.setAttribute('aria-current', 'location');
     item.mark.tabIndex = 0;
-    if (popover.currentId) showForId(popover.currentId);
     if (rail.scrollHeight > rail.clientHeight && !rail.matches(':hover, :focus-within')) {
       const top = item.mark.offsetTop;
       if (top < rail.scrollTop || top + item.mark.offsetHeight > rail.scrollTop + rail.clientHeight)
@@ -145,6 +185,8 @@ export function outlineView(
 
   return {
     el: s.el,
+    mount,
+    jumpTo,
     update,
     setActive,
     resetRail,

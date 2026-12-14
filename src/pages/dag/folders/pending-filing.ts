@@ -7,6 +7,7 @@ import {
   currentId,
   currentRef,
   editor,
+  eventEditor,
   firstPromptTitle,
   nativeChats,
   newChat,
@@ -101,8 +102,8 @@ export function createPendingFilingController(opts: {
     'input',
     (e) => {
       if (!pending || pending.sent || !newChat()) return;
-      const ed = editor();
-      if (!ed || !ed.contains(e.target as Node)) return;
+      const ed = eventEditor(e.target);
+      if (!ed) return;
       const value = normalizePrompt(composerText(ed));
       if (value) lastComposerText = value;
     },
@@ -155,7 +156,7 @@ export function createPendingFilingController(opts: {
         !e.shiftKey &&
         !e.isComposing &&
         e.keyCode !== 229 &&
-        editor()?.contains(e.target as Node)
+        eventEditor(e.target)
       )
         markSend();
     },

@@ -33,12 +33,33 @@ export function node<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', te
 }
 
 export function dark() {
-  return (
-    document.body?.classList.contains('dark-theme') ||
-    document.documentElement.getAttribute('data-theme') === 'dark' ||
-    (!document.body?.classList.contains('light-theme') &&
-      matchMedia('(prefers-color-scheme:dark)').matches)
-  );
+  const root = document.documentElement;
+  if (document.body?.classList.contains('dark-theme')) return true;
+  if (document.body?.classList.contains('light-theme')) return false;
+  const theme = root.getAttribute('data-theme');
+  if (theme === 'dark' || theme === 'light') return theme === 'dark';
+  if (root.classList.contains('dark')) return true;
+  if (root.classList.contains('light')) return false;
+  return matchMedia('(prefers-color-scheme:dark)').matches;
+}
+
+export function watchTheme(signal: AbortSignal) {
+  let current = dark();
+  function update() {
+    const next = dark();
+    if (current === next) return;
+    current = next;
+    for (const el of document.querySelectorAll('[data-dag-ui]'))
+      el.toggleAttribute('data-dark', next);
+  }
+  const observer = new MutationObserver(update);
+  observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme', 'class'],
+  });
+  matchMedia('(prefers-color-scheme:dark)').addEventListener?.('change', update, { signal });
+  signal.addEventListener('abort', () => observer.disconnect(), { once: true });
 }
 
 export function surface(name: string) {
@@ -90,16 +111,24 @@ export function button(
 let timer = 0;
 let toast: HTMLElement | undefined;
 
-export function notice(text: string) {
+export function notice(text: string, action?: { label: string; run: Act }) {
   clearTimeout(timer);
   toast?.remove();
   const s = surface('notice');
   toast = s.el;
   const n = node('div', 'notice', text);
   n.setAttribute('role', 'status');
+  if (action) {
+    n.append(
+      button(action.label, () => {
+        s.el.remove();
+        return action.run();
+      }),
+    );
+  }
   s.root.append(n);
   document.body.append(s.el);
-  timer = window.setTimeout(() => s.el.remove(), 3600);
+  timer = window.setTimeout(() => s.el.remove(), action ? 8000 : 3600);
 }
 
 export function dialog(title: string, opts: { wide?: boolean } = {}) {
@@ -171,11 +200,4 @@ export function menu(anchor: HTMLButtonElement, items: [string, Act][]) {
   m.querySelector('button')?.focus();
 }
 
-export function saveFile(name: string, blob: Blob) {
-  const url = URL.createObjectURL(blob);
-  const a = node('a');
-  a.href = url;
-  a.download = name.replace(/[\\/:*?"<>|]/g, '_').slice(0, 185);
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
-}
+export { saveFile } from '../shared/download';

@@ -4,22 +4,27 @@ import './width.css';
 import './site.css';
 import { accountEmail, scopes } from './account';
 import { directory } from './directory';
-import { draftRecovery } from './draft-recovery';
 import { watchDrafts } from './drafts';
 import { featureDefaults, featureKeys, resolveFeatureFlag, type FeatureKey } from './feature-flags';
 import { watchFormulas } from './formula';
-import { chatPage, newChat, sharedPage, turns } from './gemini';
+import {
+  answerSelector,
+  chatPage,
+  newChat,
+  sharedPage,
+  stopLabels,
+  stopSelector,
+  turns,
+} from './gemini';
 import { manageModel } from './model';
 import { formatModelSummary } from './model-pref';
 import { usagePanel } from './quota';
 import { watchReading } from './reading';
 import { createSidebar } from './sidebar';
 import { messageTools } from './times';
-import { button, dark, notice, surface } from './ui';
+import { button, notice, surface, watchTheme } from './ui';
 
 const replaced = 'dag:content-replaced';
-const RESPONSE_HOST_SELECTOR =
-  'model-response,section[data-test-id="model-response"],[data-message-author-role="assistant"],article[data-author="assistant"],response-container';
 
 window.dispatchEvent(new Event(replaced));
 for (const el of document.querySelectorAll('[data-dag-ui]'))
@@ -33,6 +38,7 @@ const lifetime = new AbortController(),
 let prefsReady = false,
   scheduled = 0,
   account: string | null = null,
+  syncedPath = '',
   structuralDirty = true,
   dirtyStreamingTurn: HTMLElement | null = null;
 
@@ -46,6 +52,7 @@ const stopReading = watchReading((s, v) => {
     line: ['--dag-line', String(v / 100)],
   };
   document.documentElement.style.setProperty(props[s][0], props[s][1]);
+  outline.schedule();
 });
 
 const getScope = () => scopes(location.pathname, account, {}, false);
@@ -55,12 +62,11 @@ const personal = () => liveScope().personal;
 
 const model = manageModel(personal, signal),
   usage = usagePanel(getScope, signal),
-  draft = watchDrafts(personal, signal),
-  recovery = draftRecovery(personal, signal);
+  draft = watchDrafts(personal, signal);
 
 const openExport = () => import('./export-ui').then((m) => m.exportDialog(getScope().route));
 const openBatch = () => import('./delete').then((m) => m.batchDelete(liveScope, signal));
-const sidebar = createSidebar(liveScope, signal, recovery.open);
+const sidebar = createSidebar(liveScope, signal, draft.recovery.open);
 const outline = directory(personal, signal);
 const tools = messageTools(personal, signal);
 const formulas = watchFormulas(signal, () => flags.dagFormula);
@@ -109,34 +115,34 @@ function sync() {
   scheduled = 0;
   if (signal.aborted || !prefsReady) return;
 
-  const fullPass = structuralDirty || !account || !dirtyStreamingTurn?.isConnected;
-  const targetRoot: ParentNode = fullPass ? document : dirtyStreamingTurn!;
+  const response =
+    !structuralDirty && dirtyStreamingTurn?.isConnected && syncedPath === location.pathname
+      ? dirtyStreamingTurn
+      : null;
+  const targetRoot = response ?? document;
   structuralDirty = false;
   dirtyStreamingTurn = null;
 
-  if (fullPass) {
+  if (!response) {
+    syncedPath = location.pathname;
     account = accountEmail(document);
-  }
-
-  const share = sharedPage(),
-    chat = chatPage();
-
-  if (fullPass) {
+    const share = sharedPage();
     if (!share) {
       sidebar.sync();
       usage.sync(flags.dagUsage);
     }
-    recovery.sync();
     draft.sync();
     model.sync();
     panelActions();
-  }
-
-  const all = chat || share ? turns() : [];
-  if (fullPass) {
+    const all =
+      (share || chatPage()) && (flags.dagOutline || flags.dagTime || flags.dagNotify)
+        ? turns()
+        : [];
     outline(all, flags.dagOutline);
+    tools(all, flags.dagTime, flags.dagNotify);
+  } else if ((flags.dagTime || flags.dagNotify) && (chatPage() || sharedPage())) {
+    tools(response, flags.dagTime, flags.dagNotify);
   }
-  tools(all, flags.dagTime, flags.dagNotify);
 
   document.documentElement.toggleAttribute('data-dag-formula-off', !flags.dagFormula);
   if (flags.dagFormula) formulas(targetRoot);
@@ -184,7 +190,16 @@ const observer = new MutationObserver((records) => {
     const el = record.target instanceof Element ? record.target : record.target.parentElement;
     if (el?.closest('[data-dag-ui],.cdk-describedby-message-container,.cdk-live-announcer-element'))
       continue;
-    if (record.type !== 'attributes' && draft.canSkipMutation(record.target, record)) continue;
+    // A send button can change labels in place both when generation starts and when it ends.
+    const ordinaryLabel =
+      record.attributeName === 'aria-label' &&
+      !stopLabels.includes(record.oldValue ?? '') &&
+      !el?.matches(stopSelector);
+    if (
+      (record.type !== 'attributes' || ordinaryLabel) &&
+      draft.canSkipMutation(record.target, record)
+    )
+      continue;
 
     const relevant =
       record.type !== 'childList' ||
@@ -196,13 +211,19 @@ const observer = new MutationObserver((records) => {
     hostChanged = true;
     if (structuralDirty) continue;
 
-    const responseHost = el?.closest<HTMLElement>(RESPONSE_HOST_SELECTOR) ?? null;
-    if (!responseHost || record.type === 'attributes') {
+    const responseHost = el?.closest<HTMLElement>(answerSelector) ?? null;
+    if (
+      !responseHost ||
+      record.attributeName === 'data-turn-id' ||
+      record.attributeName === 'data-message-id' ||
+      record.attributeName === 'data-email'
+    ) {
       structuralDirty = true;
       dirtyStreamingTurn = null;
-    } else if (!dirtyStreamingTurn) {
+    } else if (!dirtyStreamingTurn || responseHost.contains(dirtyStreamingTurn)) {
+      // A single answer may mutate both model-response and its inner response-container.
       dirtyStreamingTurn = responseHost;
-    } else if (dirtyStreamingTurn !== responseHost) {
+    } else if (!dirtyStreamingTurn.contains(responseHost)) {
       structuralDirty = true;
       dirtyStreamingTurn = null;
     }
@@ -218,7 +239,18 @@ observer.observe(document.body, {
   childList: true,
   characterData: true,
   attributes: true,
-  attributeFilter: ['aria-label', 'aria-expanded', 'data-email', 'href'],
+  attributeOldValue: true,
+  attributeFilter: [
+    'aria-label',
+    'aria-expanded',
+    'data-email',
+    'href',
+    'datetime',
+    'data-timestamp',
+    'data-message-timestamp',
+    'data-turn-id',
+    'data-message-id',
+  ],
 });
 
 const titleObserver = new MutationObserver((records) => {
@@ -243,24 +275,9 @@ if (document.head) {
   });
 }
 
-let theme: boolean | undefined;
-function syncTheme() {
-  const d = dark();
-  if (d !== theme) {
-    theme = d;
-    for (const el of document.querySelectorAll('[data-dag-ui]')) el.toggleAttribute('data-dark', d);
-  }
-  schedule(true);
-}
-
-const themeObserver = new MutationObserver(syncTheme);
-themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
-themeObserver.observe(document.documentElement, {
-  attributes: true,
-  attributeFilter: ['data-theme', 'class'],
-});
-matchMedia('(prefers-color-scheme:dark)').addEventListener('change', syncTheme, { signal });
+watchTheme(signal);
 const onRouteChange = () => {
+  if (prefsReady) draft.sync();
   syncModelImmediate();
   schedule(true);
 };
@@ -281,24 +298,18 @@ function applyLanguage(value: unknown) {
 
 const settingsChanged = new Set<string>();
 const changed = (c: Record<string, chrome.storage.StorageChange>, area: string) => {
-  // Draft persistence (including new-chat slot bookkeeping) doesn't change the transcript.
-  if (
-    Object.keys(c).every((key) =>
-      /^dag:acct:[a-z0-9]+:(?:draft:|draft-owners$|new-draft-index$)/.test(key),
-    )
-  )
-    return;
-  if (area === 'local') {
-    if (c[languageKey]) {
-      settingsChanged.add(languageKey);
-      applyLanguage(c[languageKey].newValue);
-    }
-    for (const k of featureKeys)
-      if (c[k]) {
-        settingsChanged.add(k);
-        flags[k] = resolveFeatureFlag(k, c[k].newValue);
-      }
+  // Reading controls, stars and the sidebar have their own listeners. Draft writes and
+  // changes from other sites also leave the mounted conversation untouched.
+  if (area !== 'local' || (!c[languageKey] && !featureKeys.some((k) => c[k]))) return;
+  if (c[languageKey]) {
+    settingsChanged.add(languageKey);
+    applyLanguage(c[languageKey].newValue);
   }
+  for (const k of featureKeys)
+    if (c[k]) {
+      settingsChanged.add(k);
+      flags[k] = resolveFeatureFlag(k, c[k].newValue);
+    }
   schedule(true);
 };
 chrome.storage.onChanged.addListener(changed);
@@ -362,7 +373,6 @@ chrome.runtime.onMessage.addListener(listener);
 function stop() {
   observer.disconnect();
   titleObserver.disconnect();
-  themeObserver.disconnect();
   clearTimeout(scheduled);
   lifetime.abort();
   if (chrome.runtime?.id) {

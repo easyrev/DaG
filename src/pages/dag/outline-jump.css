@@ -1,0 +1,21 @@
+::highlight(dag-jump) {
+  background-color: light-dark(rgb(26 115 232 / 20%), rgb(138 180 248 / 28%));
+  color: inherit;
+}
+
+/* Leave the question below the sticky conversation header on all three sites. */
+:is(
+  user-query,
+  section[data-test-id='user-query'],
+  [data-message-author-role='user'],
+  article[data-author='user'],
+  [data-testid='user-message'],
+  [data-message-role='user'],
+  [data-content-search-unit-key$=':user'],
+  [data-chatgpt-search-unit-key$=':user'],
+  [data-turn='user'],
+  [data-user-message-bubble],
+  .user-message-bubble
+) {
+  scroll-margin-block-start: 72px;
+}

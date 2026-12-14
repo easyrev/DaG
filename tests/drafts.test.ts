@@ -24,6 +24,7 @@ beforeEach(async () => {
   });
   ({ watchDrafts } = await import('../src/pages/dag/drafts'));
   vi.stubGlobal('navigator', {
+    language: 'zh-CN',
     locks: { request: (_key: string, fn: () => unknown) => (queued = queued.then(fn)) },
   });
   vi.stubGlobal('chrome', {
@@ -609,4 +610,333 @@ describe('chat drafts', () => {
       text: '路由建立前的后续草稿',
     });
   });
+});
+
+describe('draft editing across navigation and send events', () => {
+  const owner = 'dag:acct:a';
+  const thread = owner + ':draft:a';
+  const other = owner + ':draft:b';
+  const pending = owner + ':unconfirmed-drafts';
+
+  async function start() {
+    vi.useFakeTimers();
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    history.replaceState(null, '', '/app/a');
+    document.body.innerHTML = '<div class="ql-editor" contenteditable="true"><p><br></p></div>';
+    const box = document.querySelector<HTMLElement>('.ql-editor')!;
+    const watcher = watchDrafts(() => owner, controller.signal);
+    watcher.sync();
+    await settle();
+    const input = (text: string, inputType = 'insertText') => {
+      box.textContent = text;
+      box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType }));
+    };
+    const enter = () =>
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    return { ...watcher, box, input, enter };
+  }
+
+  it('switches an unchanged reused editor even if Gemini never resets it, including a blank destination', async () => {
+    store[other] = { text: '草稿 B', at: 10, writer: 'prev' };
+    const { sync, box, input } = await start();
+    input('草稿');
+    input('草稿 A');
+    history.pushState(null, '', '/app/b');
+    sync();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(composerText(box)).toBe('草稿 B');
+    expect(store[thread]).toMatchObject({ text: '草稿 A' });
+    history.pushState(null, '', '/app/c');
+    sync();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(composerText(box)).toBe('');
+    expect(store[other]).toMatchObject({ text: '草稿 B' });
+    expect(store[owner + ':draft:c']).toBeUndefined();
+    history.pushState(null, '', '/app/a');
+    sync();
+    await settle();
+    expect(composerText(box)).toBe('草稿 A');
+  });
+
+  it('respects edits, host-provided text and rapid route changes before a draft can be swapped in', async () => {
+    store[other] = { text: '草稿 B', at: 10, writer: 'prev' };
+    const { sync, box, input } = await start();
+    input('草稿 A');
+    history.pushState(null, '', '/app/b');
+    sync();
+    history.pushState(null, '', '/app/c');
+    sync();
+    input('正在写 C');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(composerText(box)).toBe('正在写 C');
+    history.pushState(null, '', '/app/b');
+    sync();
+    box.textContent = 'Gemini 自己填的文字';
+    await vi.advanceTimersByTimeAsync(200);
+    expect(composerText(box)).toBe('Gemini 自己填的文字');
+    expect(store[other]).toMatchObject({ text: '草稿 B' });
+    input('', 'deleteContentBackward');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(store[other]).toMatchObject({ text: '' });
+    expect(composerText(box)).toBe('');
+  });
+
+  it('survives a late host reset just after restore, but never undoes a user deletion', async () => {
+    store[thread] = { text: '没写完', at: 10, writer: 'prev' };
+    const { box, input, sync } = await start();
+    expect(composerText(box)).toBe('没写完');
+    box.replaceChildren();
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    sync();
+    await settle();
+    expect(composerText(box)).toBe('没写完');
+    input('', 'deleteByCut');
+    sync();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(composerText(box)).toBe('');
+    expect(store[thread]).toMatchObject({ text: '' });
+  });
+
+  it('flushes A before the host clears a reused editor in its navigation handler', async () => {
+    store[other] = { text: 'B 还没写完', at: 5, writer: 'prev' };
+    const { sync, box, input } = await start();
+    input('落下');
+    input('落下的最后一个字');
+    const link = document.createElement('a');
+    link.href = '/app/b';
+    link.onclick = (event) => {
+      event.preventDefault();
+      box.replaceChildren();
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      history.pushState(null, '', link.href);
+    };
+    document.body.append(link);
+    link.click();
+    sync();
+    await settle();
+    expect(store[thread]).toMatchObject({ text: '落下的最后一个字' });
+    expect(composerText(box)).toBe('B 还没写完');
+  });
+
+  it('will not clear an outgoing draft that was never stored or has an embedded chip', async () => {
+    const { sync, box, input } = await start();
+    input('本地独有的草稿');
+    await settle();
+    store[thread] = { text: '来自另一个标签页', at: Date.now(), writer: 'other' };
+    history.pushState(null, '', '/app/b');
+    sync();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(composerText(box)).toBe('本地独有的草稿');
+    input('有附件的草稿');
+    box.append(document.createElement('img'));
+    history.pushState(null, '', '/app/c');
+    sync();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(box.querySelector('img')).not.toBeNull();
+    expect(composerText(box)).toBe('有附件的草稿');
+  });
+
+  it('opens recovery from the timeout, protects IME and typing, and puts a copy back as a new revision', async () => {
+    const { box, enter, input, recovery } = await start();
+    const copy = '第一行\n\n继续';
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false;
+      this.dispatchEvent(new Event('close'));
+    };
+    input(copy);
+    enter();
+    box.replaceChildren();
+    await vi.advanceTimersByTimeAsync(6100);
+    document.querySelector('dag-notice')!.shadowRoot!.querySelector('button')!.click();
+    await settle();
+    const putBack = () =>
+      document
+        .querySelector('dag-dialog')!
+        .shadowRoot!.querySelector<HTMLButtonElement>('button[aria-label="放回输入框"]')!
+        .click();
+    box.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    putBack();
+    expect(composerText(box)).toBe('');
+    box.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    putBack();
+    await settle();
+    expect(document.activeElement).toBe(box);
+    expect(composerText(box)).toBe(copy);
+    expect(window.getSelection()?.anchorOffset).toBe(2);
+    expect(store[thread]).toMatchObject({ text: copy });
+    expect((store[thread] as Draft).at).toBeGreaterThan((store[pending] as Draft[])[0].at);
+    input('继续输入');
+    await recovery.open();
+    putBack();
+    expect(composerText(box)).toBe('继续输入');
+    expect(store[pending]).toMatchObject([{ text: copy }]);
+  });
+
+  it('ignores the stop button, disabled send and a native newline instead of reporting failed sends', async () => {
+    const { box, input, enter } = await start();
+    input('不要发');
+    box.insertAdjacentHTML(
+      'afterend',
+      '<div class="send-button-container"><button data-test-id="stop-response-button"><span>stop</span></button><button aria-disabled="true">send</button></div>',
+    );
+    document.querySelector('span')!.click();
+    document.querySelectorAll('button')[1].click();
+    await settle();
+    expect(store[pending]).toBeUndefined();
+    enter();
+    input('不要发\n', 'insertParagraph');
+    await vi.advanceTimersByTimeAsync(6100);
+    expect(store[thread]).toMatchObject({ text: '不要发\n' });
+    expect(store[pending]).toEqual([]);
+    expect(document.querySelector('dag-notice')).toBeNull();
+  });
+
+  it('keeps a prompt in place when Enter was intercepted and the editor never cleared', async () => {
+    const { input, enter } = await start();
+    input('拦截了回车');
+    enter();
+    await vi.advanceTimersByTimeAsync(6100);
+    expect(store[thread]).toMatchObject({ text: '拦截了回车' });
+    expect(store[pending]).toEqual([]);
+    expect(document.querySelector('dag-notice')).toBeNull();
+  });
+
+  it('does not scan the transcript per keystroke while awaiting the previous turn', async () => {
+    const { box, input, enter, sync, canSkipMutation } = await start();
+    input('A');
+    enter();
+    box.replaceChildren();
+    sync();
+    const scan = vi.spyOn(document, 'querySelectorAll');
+    for (let i = 1; i <= 20; i++) {
+      input('B'.repeat(i));
+      expect(canSkipMutation(box)).toBe(true);
+    }
+    expect(scan.mock.calls.some(([selector]) => selector.includes('user-query'))).toBe(false);
+    const question = document.createElement('user-query');
+    question.textContent = 'A';
+    document.body.append(question);
+    expect(canSkipMutation(question)).toBe(false);
+    sync();
+    await settle();
+    expect(store[pending]).toEqual([]);
+    expect(store[thread]).toMatchObject({ text: 'B'.repeat(20) });
+  });
+
+  it('does not resurrect a cleared submission on a fast reload before the timeout', async () => {
+    const { box, input, enter } = await start();
+    input('原消息');
+    enter();
+    box.replaceChildren();
+    window.dispatchEvent(new PageTransitionEvent('pagehide'));
+    await settle();
+    expect(store[pending]).toMatchObject([{ text: '原消息' }]);
+    expect(store[thread]).toMatchObject({ text: '' });
+  });
+
+  it.each(['late reset', 'old prompt', 'DOM reset', 'before confirmation'])(
+    'keeps the follow-up visible and saved through a host %s',
+    async (order) => {
+      const { box, input, enter, sync } = await start();
+      input('发出去的 A');
+      enter();
+      box.replaceChildren();
+      sync();
+      input('下一条 B');
+      input('下一条 B，刚写的最后几个字');
+      const confirm = () => {
+        document.body.insertAdjacentHTML('beforeend', '<user-query>发出去的 A</user-query>');
+        sync();
+      };
+      if (order !== 'before confirmation') confirm();
+      box.textContent = order === 'old prompt' ? '发出去的 A' : '';
+      if (order !== 'DOM reset') box.dispatchEvent(new Event('input', { bubbles: true }));
+      if (order === 'before confirmation') confirm();
+      sync();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(composerText(box)).toBe('下一条 B，刚写的最后几个字');
+      expect(store[thread]).toMatchObject({ text: '下一条 B，刚写的最后几个字' });
+      expect(store[pending]).toEqual([]);
+      input('', 'deleteContentBackward');
+      sync();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(composerText(box)).toBe('');
+      expect(store[thread]).toMatchObject({ text: '' });
+    },
+  );
+
+  it('does not save a synthetic echo of the confirmed prompt as a new draft', async () => {
+    const { box, input, enter, sync } = await start();
+    input('已经发送了');
+    enter();
+    box.replaceChildren();
+    document.body.insertAdjacentHTML('beforeend', '<user-query>已经发送了</user-query>');
+    sync();
+    box.textContent = '已经发送了';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(composerText(box)).toBe('');
+    expect(store[thread]).toMatchObject({ text: '' });
+  });
+
+  it('keeps a follow-up written on the new URL when the host resets before showing the first turn', async () => {
+    const { box, input, enter, sync } = await start();
+    history.pushState(null, '', '/app');
+    sync();
+    await settle();
+    input('发出去的 A');
+    enter();
+    box.replaceChildren();
+    sync();
+    history.pushState(null, '', '/app/b');
+    sync();
+    input('刚开始写 B');
+    box.replaceChildren();
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    document.body.insertAdjacentHTML('beforeend', '<user-query>发出去的 A</user-query>');
+    sync();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(composerText(box)).toBe('刚开始写 B');
+    expect(store[other]).toMatchObject({ text: '刚开始写 B' });
+    expect(store[pending]).toEqual([]);
+  });
+
+  it('does not discard the only saved draft if the unconfirmed copy could not be stored', async () => {
+    const { box, input, enter } = await start();
+    input('没有备份');
+    await settle();
+    vi.spyOn(chrome.runtime, 'sendMessage').mockRejectedValueOnce(new Error('No space'));
+    enter();
+    box.replaceChildren();
+    await vi.advanceTimersByTimeAsync(6100);
+    expect(store[thread]).toMatchObject({ text: '没有备份' });
+    expect(store[pending]).toBeUndefined();
+    expect(document.querySelector('dag-notice')?.shadowRoot?.querySelector('button')).toBeFalsy();
+  });
+
+  it.each(['input', 'beforeinput'])(
+    'keeps an identical follow-up after observing the reset via %s',
+    async (event) => {
+      const { sync, box, input, enter } = await start();
+      input('再来一次');
+      enter();
+      window.dispatchEvent(new CustomEvent('dag-stream-send'));
+      if (event === 'input') input('');
+      else {
+        box.replaceChildren();
+        box.dispatchEvent(
+          new InputEvent('beforeinput', { bubbles: true, inputType: 'insertFromPaste' }),
+        );
+      }
+      input('再来一次');
+      document.body.insertAdjacentHTML('beforeend', '<user-query>再来一次</user-query>');
+      sync();
+      await vi.advanceTimersByTimeAsync(6100);
+      expect(store[thread]).toMatchObject({ text: '再来一次' });
+      expect(store[pending]).toEqual([]);
+    },
+  );
 });

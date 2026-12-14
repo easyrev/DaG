@@ -8,6 +8,8 @@ import {
   questionText,
   sendSelector,
   stopSelector,
+  turns,
+  turnTime,
   type Turn,
 } from './gemini';
 import {
@@ -34,15 +36,16 @@ export function messageTools(account: () => string | null, signal: AbortSignal) 
   let key = '',
     enabled = false,
     mounted: Turn[] = [],
+    stopButton: HTMLElement | undefined,
     generating = false,
     stopped = false;
   const storageKey = () => (account() ?? '') + ':time:' + location.pathname;
   let pending:
     | { account: string | null; path: string; at: string; prompt: string; before: Set<Element> }
     | undefined;
-  function mark() {
-    const prompt = composerText(editor()).trim().replace(/\s+/g, ' ');
-    if (enabled && prompt)
+  function mark(composer: HTMLElement | undefined) {
+    const prompt = composerText(composer).trim().replace(/\s+/g, ' ');
+    if (prompt)
       pending = {
         account: account(),
         path: location.pathname,
@@ -55,21 +58,17 @@ export function messageTools(account: () => string | null, signal: AbortSignal) 
     'click',
     (e) => {
       if (!(e.target instanceof Element)) return;
-      if (e.target.closest(sendSelector)) mark();
       if (e.target.closest(stopSelector)) stopped = true;
+      else if (enabled && e.target.closest(sendSelector)) mark(editor());
     },
     { capture: true, signal },
   );
   document.addEventListener(
     'keydown',
     (e) => {
-      if (
-        e.key === 'Enter' &&
-        !e.isComposing &&
-        !e.shiftKey &&
-        editor()?.contains(e.target as Node)
-      )
-        mark();
+      if (!enabled || e.key !== 'Enter' || e.isComposing || e.shiftKey) return;
+      const composer = editor();
+      if (composer?.contains(e.target as Node)) mark(composer);
     },
     { capture: true, signal },
   );
@@ -158,12 +157,27 @@ export function messageTools(account: () => string | null, signal: AbortSignal) 
     localTimes.set(id, at);
     void request('time', { key, id, date: at }).catch(() => {});
   }
-  return (turns: Turn[], show: boolean, notify: boolean) => {
+  function visible(el: HTMLElement) {
+    return !el.closest('[hidden],[aria-hidden="true"]') && el.getBoundingClientRect().width > 0;
+  }
+  return (update: Turn[] | HTMLElement, show: boolean, notify: boolean) => {
+    if (!show && !notify) stopButton = undefined;
+    else if (!stopButton?.isConnected || !stopButton.matches(stopSelector) || !visible(stopButton))
+      stopButton = [...document.querySelectorAll<HTMLElement>(stopSelector)].find(visible);
+    const active = !!stopButton;
+    // Streaming can replace a nested response container many times. Only a new native
+    // timestamp or a generation transition needs a fresh view of the mounted messages.
+    if (!Array.isArray(update)) {
+      const response = update;
+      const answer = show && mounted.findLast((t) => t.el.contains(response));
+      if (active === generating && (!answer || answer.time === turnTime(answer.el))) return;
+      update = turns();
+    }
     const next = storageKey(),
       changed = next !== key;
     const hydrate = show && (changed || !enabled);
     enabled = show;
-    mounted = turns;
+    mounted = update;
     if (changed) {
       key = next;
       serverTimes.clear();
@@ -190,13 +204,6 @@ export function messageTools(account: () => string | null, signal: AbortSignal) 
       if (labels.size) draw();
       return;
     }
-    const hasStop = document.querySelector<HTMLElement>(stopSelector);
-    const active = hasStop
-      ? [...document.querySelectorAll<HTMLElement>(stopSelector)].some(
-          (el) =>
-            !el.closest('[hidden],[aria-hidden="true"]') && el.getBoundingClientRect().width > 0,
-        )
-      : false;
     if (pending) {
       const same =
         pending.account === account() &&
@@ -204,7 +211,7 @@ export function messageTools(account: () => string | null, signal: AbortSignal) 
       if (!show || !same || Date.now() - Date.parse(pending.at) >= 300000) pending = undefined;
       else {
         const before = pending.before;
-        const q = turns.findLast((t) => t.role === 'user' && !before.has(t.el));
+        const q = mounted.findLast((t) => t.role === 'user' && !before.has(t.el));
         if (q && questionText(q.el).replace(/\s+/g, ' ') === pending.prompt) {
           if (account()) save(q.id, pending.at);
           pending = undefined;
@@ -212,7 +219,7 @@ export function messageTools(account: () => string | null, signal: AbortSignal) 
       }
     }
     if (generating && !active && !changed) {
-      const answer = turns.findLast((t) => t.role === 'assistant');
+      const answer = mounted.findLast((t) => t.role === 'assistant');
       if (answer && !stopped) {
         if (show && account()) save(answer.id, new Date().toISOString());
         if (notify && document.hidden) void request('complete').catch(() => {});
