@@ -49,8 +49,19 @@ async function handle(msg: Record<string, unknown>, sender: chrome.runtime.Messa
   const key = String(msg.key ?? '');
   const tabKey = 'dagPending:' + sender.tab.id;
   switch (msg.kind) {
-    case 'refresh-usage':
-      return refreshUsage(msg.account, new URL(sender.url), sender.tab.windowId);
+    case 'refresh-usage': {
+      // Chrome's sender.url can lag behind SPA history.pushState navigations.
+      let page = new URL(sender.url);
+      if (sender.tab.url) {
+        try {
+          const live = new URL(sender.tab.url);
+          if (live.origin === 'https://gemini.google.com') page = live;
+        } catch {
+          /* Keep sender.url when tab.url is not parseable. */
+        }
+      }
+      return refreshUsage(msg.account, page, sender.tab.windowId);
+    }
     case 'folders':
       return navigator.locks.request('dag:' + key, async () => {
         if (key === 'dagFolderData') await migrateAccountFolders();

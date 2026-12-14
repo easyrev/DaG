@@ -127,3 +127,17 @@ it('reads the temporary tab directly when no storage change reaches the worker',
   expect(chrome.storage.local.set).toHaveBeenCalledWith({ [account + ':usage']: metrics });
   expect(tabs.remove).toHaveBeenCalledWith(27);
 });
+
+it.each([
+  ['https://gemini.google.com/', 'https://gemini.google.com/usage'],
+  ['https://gemini.google.com/u/2/', 'https://gemini.google.com/u/2/usage'],
+  ['https://gemini.google.com/u/2/gems/view', 'https://gemini.google.com/u/2/usage'],
+])('refreshes usage from non-chat or pre-pushState Gemini URL %s', async (from, expected) => {
+  const { tabs, changed } = browser();
+  const work = refreshUsage('dag:acct:a', new URL(from), 8);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(tabs.update).toHaveBeenCalledWith(27, { url: expected });
+  const value = { daily: { percent: '10%' }, weekly: { percent: '20%' }, at: Date.now() };
+  changed.emit({ 'dag:acct:a:usage': { newValue: value } }, 'local');
+  await expect(work).resolves.toEqual(value);
+});

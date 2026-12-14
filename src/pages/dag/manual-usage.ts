@@ -11,10 +11,8 @@ export function refreshUsage(account: unknown, page: URL, windowId: number) {
     throw new Error(
       uiText('Could not identify the current Gemini account', '无法确定当前 Gemini 帐号'),
     );
-  const route = /^(\/u\/\d+)?\/(?:app|gem)(?:\/|$)/.exec(page.pathname);
-  if (!route)
-    throw new Error(uiText('Refresh usage from a Gemini chat', '请从 Gemini 对话刷新用量'));
-  const url = page.origin + (route[1] ?? '') + '/usage',
+  const route = /^(\/u\/\d+)(?:\/|$)/.exec(page.pathname)?.[1] ?? '';
+  const url = page.origin + route + '/usage',
     key = account + ':usage';
   const current = pending.get(key);
   if (current) return current;
