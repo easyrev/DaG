@@ -1007,7 +1007,7 @@ select {
 .export-scope {
   border: 1px solid var(--line);
   border-radius: 12px;
-  overflow: hidden;
+  overflow: clip;
 }
 
 .export-scope-summary {
@@ -1045,6 +1045,7 @@ select {
 }
 
 .export-scope .bordered-list {
+  grid-template-columns: minmax(0, 1fr);
   max-height: 30vh;
 }
 
