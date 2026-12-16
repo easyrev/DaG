@@ -11,7 +11,11 @@ import { extensionApi, sites } from './sites';
 
 const replaced = 'dag:content-replaced';
 
-export function startChat(site: ChatAdapter, openDialog: () => Promise<void>) {
+export function startChat(
+  site: ChatAdapter,
+  openDialog: () => Promise<void>,
+  onReady?: (signal: AbortSignal) => void,
+) {
   window.dispatchEvent(new Event(replaced));
   for (const el of document.querySelectorAll('[data-dag-ui]'))
     if (el.localName.startsWith('dag-')) el.remove();
@@ -135,6 +139,7 @@ export function startChat(site: ChatAdapter, openDialog: () => Promise<void>) {
     .finally(() => {
       if (lifetime.signal.aborted) return;
       ready = true;
+      onReady?.(lifetime.signal);
       cancelAnimationFrame(frame);
       sync();
     });
