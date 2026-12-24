@@ -15,6 +15,8 @@ export interface ExportMessage {
   html: string;
   markdown: string;
   zipMarkdown?: string;
+  files?: { name: string; src?: string }[];
+  messageIds?: string[];
   attachments?: ExportAttachment[];
 }
 export type Assistant = 'Claude' | 'Gemini' | 'ChatGPT';
@@ -93,7 +95,11 @@ export function isContentImage(img: HTMLImageElement, allowReportPanels = false)
   const skipSelector = allowReportPanels
     ? imageSkipAncestor.replace(',deep-research-immersive-panel,immersive-editor', '')
     : imageSkipAncestor;
-  if (img.closest(skipSelector)) return false;
+  if (
+    (import.meta.env.MODE !== 'firefox' && img.matches('.luminous-file-icon')) ||
+    img.closest(skipSelector)
+  )
+    return false;
   if (img.getAttribute('role') === 'presentation') return false;
   const src = imageSource(img.getAttribute('src'));
   if (!src) return false;

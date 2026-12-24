@@ -1,3 +1,4 @@
+import { fileCards } from '../shared/export-files';
 import { copyImage } from '../shared/chrome-export';
 import { showConversationActions, textFile } from '../shared/export-dialog';
 import { uiText } from './locale';
@@ -20,6 +21,7 @@ export function exportDialog(route: string) {
     title,
     assistant: 'Gemini',
     rows: all.map((turn) => {
+      const files = fileCards(turn.el);
       const attachments = [...turn.el.querySelectorAll<HTMLImageElement>('img')].filter((img) =>
         isContentImage(img),
       ).length;
@@ -27,7 +29,10 @@ export function exportDialog(route: string) {
         turn.role === 'user' ? questionText(turn.el) : (turn.body.textContent ?? '').trim();
       return {
         role: turn.role,
-        preview: text || (attachments ? uiText('[Image]', '[图片]') : ''),
+        preview:
+          text ||
+          files.map((f) => f.name).join(', ') ||
+          (attachments ? uiText('[Image]', '[图片]') : ''),
         attachments,
         read() {
           if (!turn.el.isConnected)
@@ -37,7 +42,7 @@ export function exportDialog(route: string) {
                 '部分消息已重新加载，请重新打开导出',
               ),
             );
-          return message(turn);
+          return { ...message(turn), files };
         },
       };
     }),

@@ -1,3 +1,4 @@
+import { fileCards } from '../shared/export-files';
 import { collectExtraImages, extract, type ExportMessage } from '../dag/extract';
 import { uiText } from '../dag/locale';
 import { chatScroller, scrollRange, type ChatTurn } from '../shared/chat';
@@ -62,9 +63,18 @@ function readMessage(turn: ChatTurn): ExportMessage | null {
     ...extra.after,
   ];
   const { html, markdown, zipMarkdown, attachments } = extract(body, undefined, liveImages);
-  return markdown || attachments?.length
+  const files = fileCards(turn.row);
+  const messageIds = (
+    turn.row.closest('[data-chatgpt-search-message-ids]') ??
+    turn.row.querySelector('[data-chatgpt-search-message-ids]')
+  )
+    ?.getAttribute('data-chatgpt-search-message-ids')
+    ?.match(/[\w-]+/g);
+  return markdown || attachments?.length || files.length
     ? {
         id: turn.id,
+        ...(files.length ? { files } : {}),
+        ...(messageIds && import.meta.env.MODE !== 'firefox' ? { messageIds } : {}),
         role: turn.role,
         time: siteTurnTime(turn),
         html,

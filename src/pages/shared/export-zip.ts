@@ -1,5 +1,6 @@
 import { strToU8, zipSync, type Zippable } from 'fflate';
 import type { Assistant, ExportAttachment, ExportMessage } from '../dag/extract';
+import { prepareFiles, downloadFile } from './export-files';
 import { uiText } from '../dag/locale';
 
 export interface ZipExportOptions {
@@ -14,6 +15,9 @@ export interface ZipExportOptions {
 export interface ZipExportResult {
   blob: Blob;
   filename: string;
+  savedFiles: number;
+  failedFiles: number;
+  lookupFailed: boolean;
   totalImages: number;
   savedImages: number;
   failedImages: number;
@@ -258,6 +262,23 @@ export async function buildConversationZip({
   fetcher = fetch,
 }: ZipExportOptions): Promise<ZipExportResult> {
   const folder = safeFolderName(title);
+  const withFiles = import.meta.env.MODE !== 'firefox' && assistant !== 'Claude';
+  // Keep temporary download URLs out of the original messages and other formats.
+  messages = messages.map((m) => ({
+    ...m,
+    files: withFiles ? m.files?.map((f) => ({ ...f })) : undefined,
+  }));
+  const lookupFailed = withFiles && !(await prepareFiles(assistant, messages, fetcher));
+  const sources = [
+    ...new Set(messages.flatMap((m) => m.files?.flatMap((f) => (f.src ? [f.src] : [])) ?? [])),
+  ];
+  const downloads = await mapWithConcurrency(sources, 3, (src) =>
+    downloadFile(src, assistant, fetcher),
+  );
+  const fileData = new Map(sources.map((src, i) => [src, downloads[i]]));
+  const paths = new Map<string, string>();
+  let savedFiles = 0,
+    failedFiles = 0;
   const uniqueSources: ExportAttachment[] = [];
   const sourceIndex = new Map<string, number>();
 
@@ -292,7 +313,7 @@ export async function buildConversationZip({
     const turnNumber = msgIdx + 1;
     const heading = '## ' + (msg.role === 'user' ? uiText('You', '你') : assistant);
     const attachments = msg.attachments ?? [];
-    if (!attachments.length) {
+    if (!attachments.length && !msg.files?.length) {
       return heading + '\n\n' + msg.markdown;
     }
 
@@ -336,6 +357,33 @@ export async function buildConversationZip({
         }
       }
     }
+    for (const [index, file] of (msg.files ?? []).entries()) {
+      const src = file.src ?? '';
+      const bytes = fileData.get(src);
+      const name = file.name.replace(/[\r\n]/g, ' ').replace(/[\\[\]]/g, '\\$&');
+      let link: string;
+
+      if (bytes) {
+        let path = paths.get(src);
+        if (!path) {
+          const safe = safeFolderName(file.name).replace(/[\s#%()[\]`]/g, '_');
+          const turn = String(turnNumber).padStart(2, '0');
+          path = `attachments/${turn}-${msg.role}-${index + 1}-${safe}`;
+          paths.set(src, path);
+          zipEntries[folder + '/' + path] = [ownBytes(bytes), { level: 0 }];
+          manifest.push({ path, turn: turnNumber, role: msg.role, alt: file.name });
+        }
+        savedFiles++;
+        link = '[' + name + '](./' + path + ')';
+      } else {
+        failedFiles++;
+        link = uiText('[File unavailable: ' + name + ']', '[附件未能下载：' + name + ']');
+      }
+      const marker = '(' + src + ')';
+      if (src && body.includes(marker)) {
+        body = body.replaceAll(marker, () => (bytes ? '(./' + paths.get(src) + ')' : ' ' + link));
+      } else body = (body + '\n\n' + link).trim();
+    }
     return heading + '\n\n' + body;
   });
 
@@ -356,6 +404,9 @@ export async function buildConversationZip({
   return {
     blob: new Blob([bytes], { type: 'application/zip' }),
     filename: `${title}.zip`,
+    savedFiles,
+    failedFiles,
+    lookupFailed,
     totalImages,
     savedImages,
     failedImages,

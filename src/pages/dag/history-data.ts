@@ -57,9 +57,14 @@ function extractTurnEpochMs(turnTuple: unknown[]): number | null {
   return null;
 }
 
+export const readFiles = 'dag-read-turn-files';
+export const replyFiles = 'dag-turn-files';
+type FileReader = (cid: string, id: string, name: string, url: string) => void;
+
 function decodeHistoryPayload(
   serializedPayload: string,
   emit: (conversationId: string, turnResponseId: string, epochMs: number) => void,
+  onFile?: FileReader,
 ) {
   if (!serializedPayload.includes('c_')) return;
   let root: unknown;
@@ -85,6 +90,24 @@ function decodeHistoryPayload(
       }
       const normalizedRespId = responseId(rawRespId);
       if (!normalizedRespId) continue;
+      if (onFile) {
+        const uploads = entry[2]?.[0]?.[4]?.[0];
+        // Some responses include earlier uploads as context. The exporter
+        // also requires a matching visible file card in this exact turn.
+        for (const group of [uploads?.[3], uploads?.[4]]) {
+          if (!Array.isArray(group)) continue;
+          for (const file of group) {
+            const name = file?.[2],
+              url = file?.[7]?.[1];
+            if (
+              typeof name === 'string' &&
+              typeof url === 'string' &&
+              url.startsWith('https://contribution.usercontent.google.com/download?')
+            )
+              onFile(rawChatId.slice(2).toLowerCase(), normalizedRespId, name, url);
+          }
+        }
+      }
       const epochMs = extractTurnEpochMs(entry);
       if (epochMs !== null) {
         emit(rawChatId.slice(2).toLowerCase(), normalizedRespId, epochMs);
@@ -96,6 +119,7 @@ function decodeHistoryPayload(
 function decodeEnvelopeLine(
   jsonLine: string,
   emit: (conversationId: string, turnResponseId: string, epochMs: number) => void,
+  onFile?: FileReader,
 ) {
   let envelope: unknown;
   try {
@@ -112,7 +136,7 @@ function decodeEnvelopeLine(
       item[1] === historyRPC &&
       typeof item[2] === 'string'
     ) {
-      decodeHistoryPayload(item[2], emit);
+      decodeHistoryPayload(item[2], emit, onFile);
     }
   }
 }
@@ -124,6 +148,7 @@ function decodeEnvelopeLine(
 export function readHistoryTimes(
   streamBody: string,
   onTurnTime: (conversationId: string, turnResponseId: string, epochMs: number) => void,
+  onFile?: FileReader,
 ) {
   let hit = streamBody.indexOf(historyRPC);
   while (hit !== -1) {
@@ -140,7 +165,7 @@ export function readHistoryTimes(
       streamBody.charCodeAt(lineStart) === 91 &&
       streamBody.charCodeAt(lineStart + 1) === 91
     ) {
-      decodeEnvelopeLine(streamBody.slice(lineStart, trimEnd), onTurnTime);
+      decodeEnvelopeLine(streamBody.slice(lineStart, trimEnd), onTurnTime, onFile);
     }
 
     hit = nextBreak === -1 ? -1 : streamBody.indexOf(historyRPC, lineEnd + 1);

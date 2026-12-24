@@ -59,8 +59,14 @@ export function showConversationActions(
     { icon: 'image', cls: 'secondary' },
   );
 
+  const withFiles = import.meta.env.MODE !== 'firefox' && assistant !== 'Claude';
   function zipDescription(chosen: ExportRow[]) {
     const imgCount = chosen.reduce((sum, row) => sum + (row.attachments ?? 0), 0);
+    if (withFiles)
+      return uiText(
+        'Include available uploads and generated files from selected messages',
+        '包含所选消息中可下载的上传文件和生成文件',
+      );
     return imgCount > 0
       ? uiText(
           `Bundle conversation.md + ${imgCount} image${imgCount === 1 ? '' : 's'} for Agents & Obsidian`,
@@ -147,12 +153,14 @@ export function showConversationActions(
     grid.append(card);
   }
 
-  const zipLabel = uiText('Download ZIP (Markdown + images)', '下载压缩包（Markdown + 图片）');
+  const zipLabel = withFiles
+    ? uiText('Download ZIP (Markdown + images + files)', '下载压缩包（Markdown + 图片 + 附件）')
+    : uiText('Download ZIP (Markdown + images)', '下载压缩包（Markdown + 图片）');
   const zipCard = button(
     zipLabel,
     runExport(async () => {
       const msgs = selectedMessages();
-      zipDesc.textContent = uiText('Bundling images…', '正在打包图片…');
+      zipDesc.textContent = uiText('Building ZIP…', '正在打包…');
       const result = await buildConversationZip({
         title,
         assistant,
@@ -160,7 +168,17 @@ export function showConversationActions(
         sourceUrl: location.href,
       });
       saveFile(result.filename, result.blob);
-      if (!result.totalImages) {
+      if (result.savedFiles || result.failedFiles || result.lookupFailed) {
+        const missed = result.failedImages + result.failedFiles;
+        notice(
+          uiText(
+            `ZIP exported (${result.savedImages} images, ${result.savedFiles} files, ${missed} unavailable)` +
+              (result.lookupFailed ? ' File list unavailable.' : ''),
+            `已导出压缩包（${result.savedImages} 张图片，${result.savedFiles} 个附件，${missed} 项未能下载）` +
+              (result.lookupFailed ? '，附件列表读取失败' : ''),
+          ),
+        );
+      } else if (!result.totalImages) {
         notice(uiText('ZIP exported', '已导出压缩包'));
       } else if (!result.failedImages) {
         notice(

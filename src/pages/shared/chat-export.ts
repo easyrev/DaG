@@ -40,7 +40,7 @@ export async function openChatExport(
     assistant: sites[site].name,
     rows: messages.map((m) => ({
       role: m.role,
-      preview: m.markdown || uiText('[Image]', '[图片]'),
+      preview: m.markdown || m.files?.map((f) => f.name).join(', ') || uiText('[Image]', '[图片]'),
       attachments: m.attachments?.length ?? 0,
       read: () => m,
     })),

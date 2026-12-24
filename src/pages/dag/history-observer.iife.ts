@@ -1,6 +1,8 @@
-// Standalone MAIN-world entry. Only ids, stream signals, and epoch milliseconds cross into the UI.
+// Standalone MAIN-world entry. File URLs stay in memory and are requested only for ZIP export.
 import {
   accountSlot,
+  readFiles,
+  replyFiles,
   historyPage,
   historyRead,
   historyReply,
@@ -11,6 +13,14 @@ import {
 
 const streamSendEvent = 'dag-stream-send';
 const cache = new Map<string, Map<string, number>>();
+const files = new Map<string, Map<string, string>>();
+function publishFiles() {
+  const page = historyPage(location.pathname);
+  if (page)
+    window.dispatchEvent(
+      new CustomEvent(replyFiles, { detail: JSON.stringify([...(files.get(page) ?? [])]) }),
+    );
+}
 const maxBody = 16 * 1024 * 1024;
 
 function isStreamGenerateUrl(raw: string): boolean {
@@ -59,19 +69,31 @@ function capture(slot: string, body: string) {
   if (!body || body.length > maxBody) return;
   const current = historyPage(location.pathname);
   let changed = false;
-  readHistoryTimes(body, (cid, id, time) => {
-    const key = slot + ':' + cid;
-    let rows = cache.get(key);
-    if (!rows) {
-      if (cache.size >= 6) cache.delete(cache.keys().next().value!);
-      rows = new Map();
-      cache.set(key, rows);
-    }
-    if (rows.get(id) === time) return;
-    if (rows.size >= maxHistoryRows && !rows.has(id)) rows.delete(rows.keys().next().value!);
-    rows.set(id, time);
-    if (current === key) changed = true;
-  });
+  readHistoryTimes(
+    body,
+    (cid, id, time) => {
+      const key = slot + ':' + cid;
+      let rows = cache.get(key);
+      if (!rows) {
+        if (cache.size >= 6) cache.delete(cache.keys().next().value!);
+        rows = new Map();
+        cache.set(key, rows);
+      }
+      if (rows.get(id) === time) return;
+      if (rows.size >= maxHistoryRows && !rows.has(id)) rows.delete(rows.keys().next().value!);
+      rows.set(id, time);
+      if (current === key) changed = true;
+    },
+    (cid, id, name, url) => {
+      const key = slot + ':' + cid;
+      if (!files.has(key)) {
+        if (files.size >= 6) files.delete(files.keys().next().value!);
+        files.set(key, new Map());
+      }
+      const page = files.get(key)!;
+      if (page.size < maxHistoryRows) page.set(id + ':' + name, url);
+    },
+  );
   if (changed) publish();
 }
 
@@ -147,6 +169,7 @@ const observeOpen: typeof open = function (
 const installed = Symbol.for('DaG.historyObserver');
 if (!Reflect.has(window, installed)) {
   window.addEventListener(historyRead, publish);
+  window.addEventListener(readFiles, publishFiles);
   window.fetch = observeFetch;
   XMLHttpRequest.prototype.open = observeOpen;
   XMLHttpRequest.prototype.send = observeSend;
