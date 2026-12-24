@@ -4,10 +4,12 @@
     --transcript-width: var(--dag-claude-width, 830px) !important;
   }
 
-  [data-testid='transcript-list'],
-  [data-testid='chat-column'][class*='max-w-'],
+  /* Progress uses a negative right margin on the full-width transcript list.
+     Claude centers individual rows using --transcript-width. */
   :is(main, [role='main'], [data-testid='chat-column'])
-    .mx-auto[class*='max-w-']:has(
+    .mx-auto[class*='max-w-']:not([data-testid='chat-column'], [data-testid='transcript-list']):not(
+      :has([data-testid='chat-column'])
+    ):has(
       [data-testid='user-message'],
       [data-testid='assistant-message'],
       .font-claude-response,
